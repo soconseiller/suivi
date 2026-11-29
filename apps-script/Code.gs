@@ -25,7 +25,7 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
-const VERSION_PROGRAMME = '2026-11-12 n°19';
+const VERSION_PROGRAMME = '2026-11-29 n°20';
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -57,7 +57,7 @@ const SCHEMA = {
   Interventions: ['id', 'dossierId', 'date', 'creneau', 'travaux', 'eventId', 'demo', 'creeLe', 'dateFin', 'creneauFin', 'techniciens'],
   Historique: ['date', 'dossierId', 'qui', 'action', 'note'],
   // docs : dossiers de documents visibles par ce technicien (vide = réglage par défaut, « aucun » = rien)
-  Utilisateurs: ['email', 'nom', 'role', 'actif', 'telephone', 'sms', 'docs'],
+  Utilisateurs: ['email', 'nom', 'role', 'actif', 'telephone', 'sms', 'docs', 'limiter', 'horaires', 'derogation'],
   // Présence du jour et lieux d'intervention (lieux : liste JSON), un enregistrement par technicien et par jour
   Pointages: ['id', 'date', 'email', 'statut', 'motif', 'lieux', 'distanceKm', 'zone', 'commentaire', 'saisiPar', 'majLe', 'demo'],
   // statut : demande | accepte | refuse
@@ -111,6 +111,11 @@ const REGLAGES_DEFAUT = {
   congesAgenda: 'oui',
   // Jours non travaillés en plus des week-ends et des jours fériés (ponts, fermeture) : dates AAAA-MM-JJ ou périodes AAAA-MM-JJ/AAAA-MM-JJ
   joursNonTravailles: '',
+  // Jours travaillés par l'entreprise (0 = dimanche, 1 = lundi … 6 = samedi) : du lundi au jeudi
+  joursOuvres: '1,2,3,4',
+  // Horaires d'accès : quand c'est « oui », les techniciens n'ouvrent l'appli que pendant leurs horaires de travail
+  // (marge en minutes avant et après ; les administrateurs ne sont jamais limités)
+  accesHorairesActif: 'non', accesMarge: '30', accesCoupeNotifs: 'oui',
   // SMS (facultatif, compte Brevo)
   smsActif: 'non',
   smsCle: '',
@@ -274,7 +279,7 @@ function installer() {
 }
 
 /** Version de la structure du Google Sheets. À augmenter quand on ajoute des colonnes ou des mails. */
-const STRUCT_V = '9';
+const STRUCT_V = '10';
 
 /**
  * Met à jour le Google Sheets d'une installation existante (nouvelles colonnes, nouveaux mails),
@@ -403,8 +408,115 @@ function verifierUtilisateur_(token) {
     return u.email === email && u.actif !== 'non';
   })[0];
   if (!user) throw erreur_('L\'adresse ' + email + ' n\'est pas autorisée. Demandez à l\'administrateur de l\'ajouter.', 'ACCES_REFUSE');
+  const ferme = accesFerme_(user, new Date());
+  if (ferme) throw erreur_(ferme, 'HORS_HORAIRES');
   return user;
 }
+
+/* ==================================================================
+ * HORAIRES D'ACCÈS
+ * ================================================================== */
+const NOMS_JOURS_ = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+
+function hhmm_(min) {
+  const h = Math.floor(min / 60), m = min % 60;
+  return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+}
+
+/** Horaires d'une personne : { 0..6 : [début, fin] en minutes, ou absent = fermé }. Sans réglage : du lundi au vendredi, aux horaires de l'entreprise. */
+function horairesPersonne_(u) {
+  const out = {};
+  const txt = String((u && u.horaires) || '').trim();
+  if (!txt) {
+    const c = creneauxTravail_();
+    joursOuvres_().forEach(function (j) { out[j] = [c[0][0], c[1][1]]; });
+    return out;
+  }
+  txt.split(';').forEach(function (p) {
+    const m = /^([0-6])=(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/.exec(p.trim());
+    if (m) out[Number(m[1])] = [minutes_(m[2]), minutes_(m[3])];
+  });
+  return out;
+}
+
+/** Pourquoi ce jour est fermé pour cette personne ('' si rien ne le ferme) */
+function motifJourFerme_(email, iso, cache) {
+  const an = Number(iso.slice(0, 4));
+  if (!cache.feries[an]) cache.feries[an] = joursFeries_(an);
+  if (cache.feries[an][iso]) return 'ferie';
+  if (cache.fermetures.some(function (p) { return iso >= p[0] && iso <= p[1]; })) return 'fermeture';
+  if (estAbsentJour_(email, iso)) return 'conge';
+  return '';
+}
+
+/** '' si la personne peut ouvrir l'appli maintenant, sinon le message à lui montrer */
+function accesFerme_(user, maintenant) {
+  if (!user || user.role === 'admin') return '';
+  const reg = lireReglages_();
+  if (reg.accesHorairesActif !== 'oui' || user.limiter === 'non') return '';
+  const iso = jour_(maintenant);
+  if (user.derogation === iso) return '';
+  const marge = Number(reg.accesMarge || 0) || 0;
+  const cache = cacheJours_();
+  const horaires = horairesPersonne_(user);
+  const heure = minutes_(Utilities.formatDate(maintenant, tz_(), 'HH:mm'));
+  const motif = motifJourFerme_(user.email, iso, cache);
+  const plage = horaires[ajouterJours_(iso, 0).getDay()];
+  if (!motif && plage && heure >= plage[0] - marge && heure <= plage[1] + marge) return '';
+
+  let debut = '';
+  if (motif === 'ferie') debut = 'L\'appli est fermée aujourd\'hui (jour férié).';
+  else if (motif === 'fermeture') debut = 'L\'appli est fermée aujourd\'hui (jour non travaillé).';
+  else if (motif === 'conge') debut = 'L\'appli est fermée aujourd\'hui : vous êtes en congé ou absent(e).';
+  else debut = 'L\'appli est fermée en dehors de vos horaires de travail.';
+  // Prochaine ouverture
+  for (let n = 0; n <= 21; n++) {
+    const j = jour_(ajouterJours_(iso, n));
+    const p = horaires[ajouterJours_(j, 0).getDay()];
+    if (!p || motifJourFerme_(user.email, j, cache)) continue;
+    const ouvre = Math.max(0, p[0] - marge);
+    if (n === 0 && heure >= p[1] + marge) continue;
+    if (n === 0 && heure > ouvre) continue;
+    const quand = n === 0 ? 'aujourd\'hui' : n === 1 ? 'demain' : NOMS_JOURS_[ajouterJours_(j, 0).getDay()];
+    return debut + ' Elle rouvre ' + quand + ' à ' + hhmm_(ouvre).replace(':', ' h ').replace(/ h 00$/, ' h') + '.';
+  }
+  return debut;
+}
+
+/** Réglages > Horaires d'accès : interrupteur général, marge, et pour chaque personne : limiter ou non, jours et heures */
+function enregistrerHoraires_(d) {
+  const existants = lireReglages_();
+  const regle = function (k, v) {
+    if (existants[k] === undefined) insert_('Reglages', { cle: k, valeur: String(v) });
+    else update_('Reglages', 'cle', k, { valeur: String(v) });
+  };
+  regle('accesHorairesActif', d.actif === 'oui' ? 'oui' : 'non');
+  const marge = Math.max(0, Math.min(180, Math.round(Number(d.marge) || 0)));
+  regle('accesMarge', marge);
+  regle('accesCoupeNotifs', d.coupeNotifs === 'non' ? 'non' : 'oui');
+  (d.users || []).forEach(function (x) {
+    const u = utilisateur_(x.email);
+    if (!u || u.role === 'admin') return;
+    const jours = [];
+    [1, 2, 3, 4, 5, 6, 0].forEach(function (j) {
+      const h = x.horaires && x.horaires[j];
+      if (!h || !/^\d{1,2}:\d{2}$/.test(h[0]) || !/^\d{1,2}:\d{2}$/.test(h[1])) return;
+      if (minutes_(h[1]) <= minutes_(h[0])) throw erreur_('Horaires de ' + (u.nom || u.email) + ' : l\'heure de fin du ' + NOMS_JOURS_[j] + ' doit être après l\'heure de début.');
+      jours.push(j + '=' + hhmm_(minutes_(h[0])) + '-' + hhmm_(minutes_(h[1])));
+    });
+    update_('Utilisateurs', 'email', u.email, { limiter: x.limiter === 'non' ? 'non' : 'oui', horaires: jours.length ? jours.join(';') : 'aucun' });
+  });
+  CACHE_ = {};
+}
+
+/** Ouvre l'accès à une personne pour la journée (ou le referme), sans toucher à ses horaires */
+function deroger_(d) {
+  const u = utilisateur_(d.email);
+  if (!u || u.role === 'admin') throw erreur_('Personne introuvable.');
+  update_('Utilisateurs', 'email', u.email, { derogation: d.ouvrir ? jour_(new Date()) : '' });
+  CACHE_ = {};
+}
+
 
 /**
  * Ce que chaque rôle peut faire.
@@ -484,6 +596,8 @@ function router_(action, d, user) {
     enregistrerAppareil: function () { return enregistrerAppareil_(d, user); },
     supprimerAppareil: function () { return supprimerAppareil_(d, user); },
     pushTest: function () { return pushTest_(user); },
+    enregistrerHoraires: function () { return enregistrerHoraires_(d); },
+    deroger: function () { return deroger_(d); },
     enregistrerCleFirebase: function () { return enregistrerCleFirebase_(d); },
     demoCharger: function () { return chargerDemo_(); },
     demoSupprimer: function () { return supprimerDemo_(); }
@@ -601,6 +715,9 @@ function boot_(user) {
         const c = JSON.parse(JSON.stringify(u));
         c.docsEffectifs = docsDe_(u);
         c.nbAppareils = appareils.filter(function (a) { return a.email === u.email; }).length;
+        c.horairesLus = horairesPersonne_(u);
+        c.deroge = u.derogation === jour_(new Date());
+        c.accesMaintenant = (u.role === 'admin' || accesFerme_(u, new Date()) === '') ? 'oui' : 'non';
         return c;
       }
       return { email: u.email, nom: u.nom, role: u.role, actif: u.actif, telephone: u.telephone };
@@ -2193,14 +2310,15 @@ function enregistrerUtilisateurs_(users) {
   if (!valides.some(function (u) { return u.role === 'admin' && u.actif !== 'non'; })) {
     throw erreur_('Il faut garder au moins un administrateur actif.');
   }
-  const accesAvant = {};
-  all_('Utilisateurs').forEach(function (u) { accesAvant[u.email] = u.docs || ''; });
+  const accesAvant = {}, avant = {};
+  all_('Utilisateurs').forEach(function (u) { accesAvant[u.email] = u.docs || ''; avant[u.email] = u; });
   const sh = sheet_('Utilisateurs');
   const last = sh.getLastRow();
   if (last > 1) sh.getRange(2, 1, last - 1, SCHEMA.Utilisateurs.length).clearContent();
   const rows = valides.map(function (u) {
     return [String(u.email).toLowerCase().trim(), u.nom || '', u.role === 'admin' ? 'admin' : 'technicien', u.actif === 'non' ? 'non' : 'oui',
-      String(u.telephone || '').trim(), u.sms === 'oui' ? 'oui' : 'non', accesAvant[String(u.email).toLowerCase().trim()] || ''];
+      String(u.telephone || '').trim(), u.sms === 'oui' ? 'oui' : 'non', accesAvant[String(u.email).toLowerCase().trim()] || '',
+      (avant[String(u.email).toLowerCase().trim()] || {}).limiter || '', (avant[String(u.email).toLowerCase().trim()] || {}).horaires || '', (avant[String(u.email).toLowerCase().trim()] || {}).derogation || ''];
   });
   if (rows.length) sh.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
   CACHE_ = {};
@@ -3366,7 +3484,7 @@ function joursFeries_(annee) {
 function jourTravaille_(iso, cache) {
   const dt = ajouterJours_(iso, 0);
   const js = dt.getDay();
-  if (js === 0 || js === 6) return false;
+  if ((cache.ouvres || [1, 2, 3, 4]).indexOf(js) < 0) return false;
   const an = Number(iso.slice(0, 4));
   if (!cache.feries[an]) cache.feries[an] = joursFeries_(an);
   if (cache.feries[an][iso]) return false;
@@ -3376,7 +3494,13 @@ function jourTravaille_(iso, cache) {
 function cacheJours_() {
   const fermetures = String(lireReglages_().joursNonTravailles || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean)
     .map(function (x) { const p = x.split('/'); return [p[0].trim(), (p[1] || p[0]).trim()]; });
-  return { feries: {}, fermetures: fermetures };
+  return { feries: {}, fermetures: fermetures, ouvres: joursOuvres_() };
+}
+/** Jours travaillés par l'entreprise (0 = dimanche … 6 = samedi), réglable ; par défaut du lundi au jeudi */
+function joursOuvres_() {
+  const t = String(lireReglages_().joursOuvres || REGLAGES_DEFAUT.joursOuvres);
+  const l = t.split(',').map(function (x) { return Number(x.trim()); }).filter(function (n) { return n >= 0 && n <= 6; });
+  return l.length ? l : [1, 2, 3, 4];
 }
 
 /** Heures de travail effectives entre deux instants */
@@ -3656,7 +3780,12 @@ function texteNotification_(corps) {
  */
 function pushPourAdresses_(toCsv, titre, corps, lien) {
   if (!compteFirebase_()) return '';
-  const emails = String(toCsv || '').split(',').map(function (e) { return e.trim().toLowerCase(); }).filter(Boolean);
+  let emails = String(toCsv || '').split(',').map(function (e) { return e.trim().toLowerCase(); }).filter(Boolean);
+  // Horaires d'accès : pas de notification à quelqu'un dont l'appli est fermée (réglable)
+  if (lireReglages_().accesCoupeNotifs !== 'non') {
+    const maintenant = new Date();
+    emails = emails.filter(function (e) { return !accesFerme_(utilisateur_(e), maintenant); });
+  }
   const appareils = all_('Appareils').filter(function (a) { return emails.indexOf(a.email) >= 0; });
   if (!appareils.length) return '';
   let jeton;
