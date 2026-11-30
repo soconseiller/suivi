@@ -439,3 +439,15 @@ ol.etapes .num { flex: 0 0 24px; height: 24px; border-radius: 50%; background: v
 .module input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: var(--navy); }
 .module strong { display: block; color: var(--navy); }
 .module small { display: block; color: #6b6f85; font-size: 12.5px; line-height: 1.35; margin-top: 2px; }
+
+/* Filtres des listes de chantiers */
+.filtres { padding: 0; margin-bottom: 16px; }
+.filtres > summary { padding: 14px 16px; cursor: pointer; font-weight: 700; color: var(--navy); list-style: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.filtres > summary::-webkit-details-marker { display: none; }
+.filtres > summary::before { content: '▸'; transition: transform .15s; }
+.filtres[open] > summary::before { transform: rotate(90deg); }
+.filtres[open] > summary { border-bottom: 1px solid var(--line); }
+.filtres > .filtres-grille, .filtres > .actions { padding: 12px 16px 0; }
+.filtres > .actions { padding-bottom: 14px; }
+.filtres-grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 12px; }
+.filtre[hidden] { display: none !important; }
