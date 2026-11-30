@@ -1142,21 +1142,24 @@
    * ÉCRAN CHANTIER (TECHNICIEN, TÉLÉPHONE)
    * ================================================================ */
   function vueTerrain() {
-    const enCours = S.data.dossiers.filter((d) => ouvert(d) && (['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)))
+    // Un chantier à 100 % compte comme terminé dans cette liste, même s'il n'est pas encore passé « À facturer »
+    const a100 = (d) => (Number(d.avancement) || 0) >= 100;
+    const enCours = S.data.dossiers.filter((d) => ouvert(d) && !a100(d) && (['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)))
       .sort((a, b) => ((a.dateDebut || 'z') < (b.dateDebut || 'z') ? -1 : 1));
-    // Chantiers terminés (à facturer ou facturés) : masqués par défaut, du plus récent au plus ancien
+    // Chantiers terminés (à 100 %, à facturer ou facturés) : masqués par défaut, du plus récent au plus ancien
     const finDe = (d) => d.dateFinChantier || d.dateCloture || d.dateFin || '';
-    const termines = S.data.dossiers.filter((d) => (d.etape === 'termine' || d.etape === 'facture') && (d.dateDebut || d.dateFinChantier))
+    const termines = S.data.dossiers.filter((d) => ((d.etape === 'termine' || d.etape === 'facture') && (d.dateDebut || d.dateFinChantier)) ||
+      (a100(d) && ['planifie', 'en_cours', 'commande', 'materiel'].indexOf(d.etape) >= 0 && ouvert(d)))
       .sort((a, b) => (finDe(a) > finDe(b) ? -1 : 1));
     const miens = enCours.filter((d) => (d.techniciens || '').split(',').indexOf(moi()) >= 0);
     const autres = enCours.filter((d) => miens.indexOf(d) < 0);
     const carte = (d) => {
-      const fini = d.etape === 'termine' || d.etape === 'facture';
+      const fini = d.etape === 'termine' || d.etape === 'facture' || a100(d);
       const dem = mod('materiel') ? S.data.commandes.filter((c) => c.dossierId === d.id && !passee(c)).length : 0;
       const texte = sansAccent([nomChantier(d), nomClient(d), d.lieu, d.chantier, d.numCommande, d.numDevis,
         (d.techniciens || '').split(',').filter(Boolean).map(nomUser).join(' ')].join(' '));
       return '<a class="terrain-card" href="#/terrain/' + d.id + '" data-texte="' + esc(texte) + '" data-fini="' + (fini ? '1' : '') + '"><div class="t">' + esc(nomChantier(d)) + '</div>' +
-        '<div class="when">' + (fini ? (d.etape === 'facture' ? 'Facturé' : 'Terminé') + (finDe(d) ? ' le ' + fr(finDe(d)) : '') : (datesChantier(d) || 'date à définir')) + (d.lieu ? ' · ' + esc(d.lieu) : '') + '</div>' +
+        '<div class="when">' + (fini ? (d.etape === 'facture' ? 'Facturé' : d.etape === 'termine' ? 'Terminé' : 'À 100 %') + (finDe(d) ? ' le ' + fr(finDe(d)) : '') : (datesChantier(d) || 'date à définir')) + (d.lieu ? ' · ' + esc(d.lieu) : '') + '</div>' +
         (d.zone || dem || (S.data.nonLus || {})[d.id] || fini ? '<div style="margin:-4px 0 10px">' + (fini ? pillEtape(d) + ' ' : '') + pillMessages(d.id) + ' ' + pillZone(d.zone, d.distanceKm) + (dem ? ' <span class="pill orange">' + dem + ' demande(s) de matériel</span>' : '') + '</div>' : '') +
         '<div class="progress-line"><div class="progress"><span style="width:' + (Number(d.avancement) || 0) + '%"></span></div><strong>' + (Number(d.avancement) || 0) + ' %</strong></div></a>';
     };
