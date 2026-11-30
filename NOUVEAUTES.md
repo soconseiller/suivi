@@ -27,6 +27,8 @@
 
 - **Appli sur le téléphone** : installation sur l'écran d'accueil (iPhone et Android), écran « pas de réseau », et **notifications** sur les téléphones pour chaque mail envoyé par l'appli (réglage Firebase : voir GUIDE-NOTIFICATIONS.md).
 
+- **Parties de l'appli activables** (Réglages > « Parties de l'appli ») : commande de matériel, PV de réception, discussion, documents, présences et trajets, congés et absences. Une partie décochée disparaît des menus, des fiches et des écrans techniciens, et ses mails ne partent plus ; rien n'est effacé. Sans la commande de matériel, un devis validé part directement dans « À planifier ».
+
 ## Plus tard
 - Reprise des chantiers existants depuis Kraft (il faudra un export Excel ou CSV).
 

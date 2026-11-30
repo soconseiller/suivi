@@ -49,6 +49,22 @@
     return n > 0 ? 'dans ' + n + ' jours' : 'il y a ' + (-n) + ' jours';
   }
   const ETAPES = () => (S.data && S.data.etapes) || {};
+  /** Modules activables dans les réglages (même liste que le programme Google) */
+  const MODULES = [
+    ['materiel', 'Commande de matériel', 'Commandes fournisseurs, livraisons, réceptions, et bouton « Matériel à commander » des techniciens. Désactivé : un devis validé part directement dans « À planifier ».'],
+    ['pv', 'PV de réception', 'PV signé par le client en fin de chantier, avec ou sans réserves.'],
+    ['discussion', 'Discussion des chantiers', 'Messages, photos et fichiers échangés par l\'équipe sur chaque chantier, avec les pastilles de messages non lus.'],
+    ['documents', 'Documents des chantiers', 'Plans, photos, fiches techniques… rangés par type dans chaque chantier.'],
+    ['presences', 'Présences et trajets', '« Ma journée » des techniciens, équipe et présences, relevé des trajets en PDF et rappel de présence.'],
+    ['conges', 'Congés et absences', 'Demandes d\'absence des techniciens, validation et inscription dans l\'agenda.']
+  ];
+  const MAILS_MODULE = {
+    commande_materiel: 'materiel', materiel_demande: 'materiel', livraison: 'materiel', reception: 'materiel', reception_nc: 'materiel',
+    pv_reserves: 'pv', nouveau_message: 'discussion', presence: 'presences', conge_demande: 'conges', conge_reponse: 'conges'
+  };
+  /** Le module est-il actif ? (actif par défaut) */
+  const mod = (cle) => !S.data || !S.data.reglages || S.data.reglages['mod_' + cle] !== 'non';
+  const desactive = (lib) => '<div class="empty">La partie « ' + lib + ' » est désactivée. ' + (estAdmin() ? '<a href="#/reglages">La réactiver dans les réglages</a>' : '') + '</div>';
   const mailCfg = (cle) => (S.data.mails || []).find((m) => m.cle === cle) || {};
   const delai = (cle) => Number(mailCfg(cle).delaiJours || 0);
   const nomClient = (d) => d.client || d.titreRdv || 'Sans nom';
@@ -62,7 +78,7 @@
   };
   const prenom = (email) => String(nomUser(email) || '').split(' ')[0];
   // À changer en même temps que VERSION_PROGRAMME dans Code.gs
-  const VERSION_ECRANS = '2026-11-29 n°20';
+  const VERSION_ECRANS = '2026-11-30 n°21';
   const moi = () => S.data.user.email;
   /** Commande réellement passée (pas une simple demande de matériel d'un technicien) */
   const passee = (c) => c.statut !== 'demandee';
@@ -242,6 +258,7 @@
   function etapesManquantes(d) {
     const manque = [];
     if (['devis_a_faire', 'devis_envoye', 'refuse', 'ignore'].indexOf(d.etape) >= 0) manque.push('Le devis n\'est pas validé par le client.');
+    if (!mod('materiel')) return manque;
     const cmds = S.data.commandes.filter((c) => c.dossierId === d.id && passee(c));
     if (!cmds.length) manque.push('Le matériel n\'est pas commandé.');
     S.data.commandes.filter((c) => c.dossierId === d.id && !passee(c)).forEach(() => manque.push('Une demande de matériel d\'un technicien n\'est pas encore commandée.'));
@@ -394,24 +411,24 @@
   function compteurs() {
     const ds = S.data.dossiers, cs = S.data.commandes, fs = S.data.factures;
     const dOuverts = ds.filter(ouvert);
-    const demandes = cs.filter(demandeOuverte);
+    const demandes = mod('materiel') ? cs.filter(demandeOuverte) : [];
     return {
       devis: ds.filter((d) => d.etape === 'devis_a_faire').length,
       devisRetard: ds.filter(enRetard.devis).length,
       relances: ds.filter((d) => d.etape === 'devis_envoye').length,
       relancesDues: ds.filter(enRetard.relance).length,
-      materiel: ds.filter((d) => d.etape === 'commande').length,
-      materielRetard: ds.filter(enRetard.materiel).length,
+      materiel: mod('materiel') ? ds.filter((d) => d.etape === 'commande').length : 0,
+      materielRetard: mod('materiel') ? ds.filter(enRetard.materiel).length : 0,
       demandes: demandes.length,
       demandesRetard: demandes.filter(enRetard.demande).length,
-      conges: (S.data.conges || []).filter((x) => x.statut === 'demande').length,
-      receptions: S.data.commandes.filter((c2) => passee(c2) && ouvert(parId(c2.dossierId)) && recepOuverte(c2) && c2.dateLivraison && c2.dateLivraison <= today()).length,
-      receptionsRetard: S.data.commandes.filter((c2) => ouvert(parId(c2.dossierId)) && (enRetard.reception(c2) || c2.receptionStatut === 'non_conforme')).length,
+      conges: mod('conges') ? (S.data.conges || []).filter((x) => x.statut === 'demande').length : 0,
+      receptions: !mod('materiel') ? 0 : S.data.commandes.filter((c2) => passee(c2) && ouvert(parId(c2.dossierId)) && recepOuverte(c2) && c2.dateLivraison && c2.dateLivraison <= today()).length,
+      receptionsRetard: !mod('materiel') ? 0 : S.data.commandes.filter((c2) => ouvert(parId(c2.dossierId)) && (enRetard.reception(c2) || c2.receptionStatut === 'non_conforme')).length,
       aPlanifier: dOuverts.filter((d) => ['commande', 'materiel'].indexOf(d.etape) >= 0 && !d.dateDebut).length,
       enCours: ds.filter((d) => d.etape === 'en_cours').length,
       planifies: dOuverts.filter((d) => ['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)).length,
       factures: fs.filter((f) => f.faite !== 'oui' && parId(f.dossierId)).length,
-      jourNonDeclare: !(S.data.pointages || []).some((p) => p.email === moi() && p.date === today()) ? 1 : 0
+      jourNonDeclare: mod('presences') && !(S.data.pointages || []).some((p) => p.email === moi() && p.date === today()) ? 1 : 0
     };
   }
 
@@ -431,8 +448,8 @@
     if (!estAdmin()) {
       $('#nav').innerHTML = marque + '<div class="nav-role">Technicien</div>' +
         lien('#/', 'Tableau de bord', totalNonLus(), true) +
-        lien('#/journee', 'Ma journée', c.jourNonDeclare ? '!' : '', true) +
-        lien('#/conges', 'Mes absences') +
+        (mod('presences') ? lien('#/journee', 'Ma journée', c.jourNonDeclare ? '!' : '', true) : '') +
+        (mod('conges') ? lien('#/conges', 'Mes absences') : '') +
         lien('#/notifications', '🔔 Notifications', etatNotif() === 'inactif' || etatNotif() === 'ios_installer' ? '!' : '', true) + pied;
       return;
     }
@@ -440,15 +457,15 @@
       lien('#/', 'Tableau de bord') +
       lien('#/devis', 'Devis à faire', c.devis, c.devisRetard) +
       lien('#/relances', 'Relances clients', c.relancesDues || '', c.relancesDues) +
-      lien('#/commandes', 'Devis validé', c.materiel + c.demandes + c.receptions, c.materielRetard + c.demandesRetard + c.receptionsRetard) +
+      (mod('materiel') ? lien('#/commandes', 'Devis validé', c.materiel + c.demandes + c.receptions, c.materielRetard + c.demandesRetard + c.receptionsRetard) : '') +
       lien('#/planning', 'Planning', c.aPlanifier, false) +
       lien('#/facturer', 'À facturer', c.factures, c.factures) +
       lien('#/archives', 'Archives') +
       '<div class="nav-sep"></div>' +
       lien('#/terrain', 'Chantiers (vue terrain)', totalNonLus(), true) +
-      lien('#/equipe', 'Équipe et présences') +
-      lien('#/conges', 'Congés et absences', c.conges, c.conges) +
-      lien('#/trajets', 'Trajets (PDF)') +
+      (mod('presences') ? lien('#/equipe', 'Équipe et présences') : '') +
+      (mod('conges') ? lien('#/conges', 'Congés et absences', c.conges, c.conges) : '') +
+      (mod('presences') ? lien('#/trajets', 'Trajets (PDF)') : '') +
       lien('#/agenda', 'Chercher dans l\'agenda') +
       lien('#/reglages', 'Réglages') +
       lien('#/notifications', '🔔 Notifications', etatNotif() === 'inactif' || etatNotif() === 'ios_installer' ? '!' : '', true) + pied;
@@ -474,13 +491,15 @@
         case '': html = estAdmin() ? vueAccueil() : vueTableauTech(); break;
         case 'devis': case 'relances': case 'commandes': case 'planning': case 'facturer': case 'archives':
           if (!estAdmin()) { html = '<div class="empty">Réservé à l\'administrateur. <a href="#/terrain">Voir les chantiers</a></div>'; break; }
+          if (parts[0] === 'commandes' && !mod('materiel')) { html = desactive('Commande de matériel'); break; }
           html = { devis: vueDevis, relances: vueRelances, commandes: vueCommandes, planning: vuePlanning, facturer: vueFacturer, archives: vueArchives }[parts[0]]();
           break;
         case 'reglages': html = estAdmin() ? vueReglages() : '<div class="empty">Réservé à l\'administrateur.</div>'; break;
-        case 'journee': html = vueJournee(parts[1], parts[2] ? decodeURIComponent(parts[2]) : ''); break;
-        case 'conges': html = vueConges(); break;
-        case 'trajets': html = estAdmin() ? vueTrajets() : '<div class="empty">Réservé à l\'administrateur.</div>'; break;
-        case 'equipe': html = estAdmin() ? vueEquipe(parts[1]) : '<div class="empty">Réservé à l\'administrateur.</div>'; break;
+        case 'journee': if (!mod('presences')) { html = desactive('Présences et trajets'); break; }
+          html = vueJournee(parts[1], parts[2] ? decodeURIComponent(parts[2]) : ''); break;
+        case 'conges': html = mod('conges') ? vueConges() : desactive('Congés et absences'); break;
+        case 'trajets': html = !mod('presences') ? desactive('Présences et trajets') : estAdmin() ? vueTrajets() : '<div class="empty">Réservé à l\'administrateur.</div>'; break;
+        case 'equipe': html = !mod('presences') ? desactive('Présences et trajets') : estAdmin() ? vueEquipe(parts[1]) : '<div class="empty">Réservé à l\'administrateur.</div>'; break;
         case 'agenda': html = estAdmin() ? vueAgenda() : '<div class="empty">Réservé à l\'administrateur.</div>'; break;
         case 'notifications': html = vueNotifications(); break;
         case 'terrain':
@@ -508,7 +527,7 @@
     if (S.data.derniersMessages) delete S.data.derniersMessages[id];
   }
   const routeActuelle = () => '#/' + ((location.hash.replace(/^#\/?/, '').split('/')[0]) || '');
-  const totalNonLus = () => Object.keys(S.data.nonLus || {}).reduce((t, k) => t + S.data.nonLus[k], 0);
+  const totalNonLus = () => mod('discussion') ? Object.keys(S.data.nonLus || {}).reduce((t, k) => t + S.data.nonLus[k], 0) : 0;
   /** Pastille sur l'icône de l'appli installée (iPhone, ordinateur) : nombre de messages non lus.
    *  Le chiffre est aussi gardé pour le programme d'arrière-plan, qui l'augmente à chaque notification reçue. */
   function majPastilleIcone() {
@@ -520,7 +539,7 @@
   }
   /** Pastille « nouveaux messages » d'un chantier */
   const pillMessages = (id) => {
-    const n = (S.data.nonLus || {})[id];
+    const n = mod('discussion') && (S.data.nonLus || {})[id];
     return n ? '<span class="pill msg">💬 ' + n + ' nouveau' + (n > 1 ? 'x' : '') + ' message' + (n > 1 ? 's' : '') + '</span>' : '';
   };
 
@@ -568,10 +587,10 @@
     const retards = [];
     ds.filter(enRetard.devis).forEach((d) => retards.push({ d, txt: 'Devis à faire', date: d.dateRdv, quand: 'rdv ' + fr(d.dateRdv) }));
     ds.filter(enRetard.relance).forEach((d) => retards.push({ d, txt: 'Client à relancer', date: d.prochaineRelance, quand: 'prévu ' + fr(d.prochaineRelance) }));
-    ds.filter(enRetard.materiel).forEach((d) => retards.push({ d, txt: 'Matériel à commander', date: d.dateValidation, quand: 'validé ' + fr(d.dateValidation) }));
-    S.data.commandes.filter((c2) => enRetard.demande(c2) && ouvert(parId(c2.dossierId))).forEach((c2) =>
+    if (mod('materiel')) ds.filter(enRetard.materiel).forEach((d) => retards.push({ d, txt: 'Matériel à commander', date: d.dateValidation, quand: 'validé ' + fr(d.dateValidation) }));
+    if (mod('materiel')) S.data.commandes.filter((c2) => enRetard.demande(c2) && ouvert(parId(c2.dossierId))).forEach((c2) =>
       retards.push({ d: parId(c2.dossierId), txt: 'Matériel demandé par ' + (c2.demandePar || 'un technicien'), date: c2.dateDemande, quand: 'demandé ' + fr(c2.dateDemande) }));
-    S.data.commandes.filter((c2) => ouvert(parId(c2.dossierId)) && (enRetard.reception(c2) || c2.receptionStatut === 'non_conforme')).forEach((c2) =>
+    if (mod('materiel')) S.data.commandes.filter((c2) => ouvert(parId(c2.dossierId)) && (enRetard.reception(c2) || c2.receptionStatut === 'non_conforme')).forEach((c2) =>
       retards.push({ d: parId(c2.dossierId), txt: (c2.receptionStatut === 'non_conforme' ? 'Réception non conforme (' : 'Réception à valider (') + c2.fournisseur + ')', date: c2.dateLivraison, quand: 'attendu ' + fr(c2.dateLivraison) }));
     S.data.factures.filter((f) => f.faite !== 'oui' && parId(f.dossierId)).forEach((f) =>
       retards.push({ d: parId(f.dossierId), txt: f.type === 'finale' ? 'Facture finale à faire' : 'Facture intermédiaire ' + f.pourcentage + ' %', date: f.dateDemande, quand: 'demandée ' + fr(f.dateDemande) }));
@@ -580,7 +599,7 @@
     // Cette semaine
     const fin = addDays(t, 7);
     const semaine = [];
-    S.data.commandes.forEach((c2) => {
+    if (mod('materiel')) S.data.commandes.forEach((c2) => {
       const d = parId(c2.dossierId);
       if (ouvert(d) && passee(c2) && recepOuverte(c2) && c2.dateLivraison >= t && c2.dateLivraison <= fin) semaine.push({ date: c2.dateLivraison, d, txt: 'Livraison ' + c2.fournisseur });
     });
@@ -622,10 +641,10 @@
       '<div class="stats">' +
       stat('#/devis', c.devis, 'Devis à faire', c.devisRetard, 'en retard') +
       stat('#/relances', c.relances, 'Devis en attente', c.relancesDues, 'à relancer') +
-      stat('#/commandes', c.materiel, 'Matériel à commander', c.materielRetard, 'en retard') +
-      stat('#/commandes', c.demandes, 'Matériel demandé', c.demandesRetard, 'en attente') +
-      '<a class="stat' + (totalNonLus() ? ' alert' : '') + '" href="#/terrain"><div class="n">' + totalNonLus() + '</div><div class="l">Messages non lus</div>' +
-      (totalNonLus() ? '<div class="late">' + Object.keys(S.data.nonLus || {}).length + ' chantier(s)</div>' : '<div class="ok">à jour</div>') + '</a>' +
+      (mod('materiel') ? stat('#/commandes', c.materiel, 'Matériel à commander', c.materielRetard, 'en retard') +
+        stat('#/commandes', c.demandes, 'Matériel demandé', c.demandesRetard, 'en attente') : '') +
+      (mod('discussion') ? '<a class="stat' + (totalNonLus() ? ' alert' : '') + '" href="#/terrain"><div class="n">' + totalNonLus() + '</div><div class="l">Messages non lus</div>' +
+        (totalNonLus() ? '<div class="late">' + Object.keys(S.data.nonLus || {}).length + ' chantier(s)</div>' : '<div class="ok">à jour</div>') + '</a>' : '') +
       stat('#/planning', c.enCours, 'Chantiers en cours', c.aPlanifier, 'à planifier') +
       stat('#/facturer', c.factures, 'Factures à faire', c.factures, 'en attente') +
       '</div>' +
@@ -638,10 +657,10 @@
       '<div class="card"><h2>Les 7 prochains jours</h2>' +
       (semaine.length ? '<ul class="mini-list">' + semaine.map((s) =>
         '<li><span><a href="#/dossier/' + s.d.id + '">' + esc(nomChantier(s.d)) + '</a> · ' + esc(s.txt) + '</span><span class="muted">' + fr(s.date, true) + '</span></li>').join('') + '</ul>'
-        : '<p class="muted">Aucune livraison ni début de chantier prévu.</p>') + '</div>' +
+        : '<p class="muted">' + (mod('materiel') ? 'Aucune livraison ni début de chantier prévu.' : 'Aucun début de chantier prévu.') + '</p>') + '</div>' +
       '</div>' +
       '<div style="margin-top:16px">' + carteNotifs() + '</div>' + carteMessages() +
-      '<div style="margin-top:16px">' + carteEquipeJour() + '</div>' +
+      (mod('presences') || mod('conges') ? '<div style="margin-top:16px">' + carteEquipeJour() + '</div>' : '') +
       '<div class="grid three" style="margin-top:16px">' +
       '<div class="card"><h2>Taux de signature</h2><div class="big-rate">' +
       '<div><div class="n">' + (tm.pct === null ? '–' : tm.pct + ' %') + '</div><div class="l">ce mois-ci<br>' + tm.v + ' sur ' + tm.n + ' devis</div></div>' +
@@ -748,12 +767,12 @@
     const aPlanifier = ds.filter((d) => ['commande', 'materiel'].indexOf(d.etape) >= 0 && !d.dateDebut);
     const planifies = ds.filter((d) => d.dateDebut && ['commande', 'materiel', 'planifie', 'en_cours'].indexOf(d.etape) >= 0)
       .sort((a, b) => (a.dateDebut < b.dateDebut ? -1 : 1));
-    const livraisonsDe = (d) => S.data.commandes.filter((c) => c.dossierId === d.id && passee(c));
+    const livraisonsDe = (d) => mod('materiel') ? S.data.commandes.filter((c) => c.dossierId === d.id && passee(c)) : [];
     return '<div class="page-head"><div><h1>Planning des chantiers</h1><p>Du plus proche au plus lointain.</p></div></div>' +
       '<h2 class="section-title">À planifier (' + aPlanifier.length + ')</h2>' +
       (aPlanifier.length ? '<div class="list">' + aPlanifier.map((d) => ligne(d, {
         titre: nomChantier(d),
-        meta: [esc(nomClient(d)), livraisonsDe(d).length ? livraisonsDe(d).map((c) => esc(c.fournisseur) + ' ' + fr(c.dateLivraison) + ' ' + pillRecep(c)).join(' · ') : 'matériel pas encore commandé'],
+        meta: [esc(nomClient(d)), livraisonsDe(d).length ? livraisonsDe(d).map((c) => esc(c.fournisseur) + ' ' + fr(c.dateLivraison) + ' ' + pillRecep(c)).join(' · ') : (mod('materiel') ? 'matériel pas encore commandé' : (d.dateValidation ? 'devis validé le ' + fr(d.dateValidation) : ''))],
         actions: '<button class="btn primary" data-act="planifier" data-id="' + d.id + '">Planifier</button>', retour: true
       })).join('') + '</div>' : vide('Aucun chantier à planifier.')) +
       '<h2 class="section-title">Chantiers planifiés (' + planifies.length + ')</h2>' +
@@ -779,10 +798,10 @@
           titre: nomChantier(d),
           meta: [f.type === 'finale' ? '<span class="pill amber">Facture finale</span>' : '<span class="pill">Intermédiaire ' + esc(f.pourcentage) + ' %</span>',
             esc(nomClient(d)), 'Demandée le ' + fr(f.dateDemande) + ' par ' + esc(f.demandePar), d.numCommande ? 'Commande ' + esc(d.numCommande) : '',
-            f.type === 'finale' ? pillPV(d) : '',
-            f.type === 'finale' ? (S.data.documents || []).filter((x) => x.dossierId === d.id && x.type === 'pv')
+            f.type === 'finale' && mod('pv') ? pillPV(d) : '',
+            f.type === 'finale' && mod('pv') ? (S.data.documents || []).filter((x) => x.dossierId === d.id && x.type === 'pv')
               .map((x, i) => '<a href="' + lienDrive(x.fichier) + '" target="_blank" rel="noopener">Voir le PV' + (i ? ' (' + (i + 1) + ')' : '') + '</a>').join(' · ') : ''],
-          note: f.type === 'finale' && d.pvStatut === 'avec_reserves' && d.pvReserves ? 'Réserves : ' + d.pvReserves : f.commentaire,
+          note: f.type === 'finale' && mod('pv') && d.pvStatut === 'avec_reserves' && d.pvReserves ? 'Réserves : ' + d.pvReserves : f.commentaire,
           actions: '<button class="btn green" data-act="factureFaite" data-id="' + f.id + '">Facture faite</button>' +
             (f.type === 'finale' ? btnRetour(d) : '<button class="btn ghost" data-act="modifFacture" data-id="' + f.id + '">Modifier</button>')
         });
@@ -836,6 +855,7 @@
         etapes.push({ lib: 'Devis validé', cls: idx >= i ? 'done' : '' });
         return;
       }
+      if (e === 'materiel' && !mod('materiel')) return;
       if (e !== 'materiel') {
         etapes.push({ lib: ETAPES()[e], cls: idx < 0 ? '' : i < idx ? 'done' : i === idx ? (e === 'facture' ? 'done' : 'current') : '' });
         return;
@@ -857,9 +877,11 @@
     switch (d.etape) {
       case 'devis_a_faire': actions = '<button class="btn primary" data-act="devisFait" data-id="' + d.id + '">Devis fait</button><button class="btn" data-act="ignorer" data-id="' + d.id + '">Ignorer</button>'; break;
       case 'devis_envoye': actions = '<button class="btn primary" data-act="reponse" data-id="' + d.id + '">Réponse du client</button>'; break;
-      case 'commande': actions = '<button class="btn primary" data-act="commande" data-id="' + d.id + '">Commande matériel passée</button><button class="btn" data-act="planifier" data-id="' + d.id + '">Planifier</button>'; break;
-      case 'materiel': actions = '<button class="btn primary" data-act="planifier" data-id="' + d.id + '">Planifier le chantier</button><button class="btn" data-act="commande" data-id="' + d.id + '">Autre commande</button>'; break;
-      case 'planifie': case 'en_cours': actions = '<a class="btn primary" href="#/terrain/' + d.id + '">Infos chantier</a><button class="btn" data-act="commande" data-id="' + d.id + '">Autre commande</button>'; break;
+      case 'commande': actions = mod('materiel')
+        ? '<button class="btn primary" data-act="commande" data-id="' + d.id + '">Commande matériel passée</button><button class="btn" data-act="planifier" data-id="' + d.id + '">Planifier</button>'
+        : '<button class="btn primary" data-act="planifier" data-id="' + d.id + '">Planifier le chantier</button>'; break;
+      case 'materiel': actions = '<button class="btn primary" data-act="planifier" data-id="' + d.id + '">Planifier le chantier</button>' + (mod('materiel') ? '<button class="btn" data-act="commande" data-id="' + d.id + '">Autre commande</button>' : ''); break;
+      case 'planifie': case 'en_cours': actions = '<a class="btn primary" href="#/terrain/' + d.id + '">Infos chantier</a>' + (mod('materiel') ? '<button class="btn" data-act="commande" data-id="' + d.id + '">Autre commande</button>' : ''); break;
       case 'termine': {
         const ff = factures.find((f) => f.type === 'finale' && f.faite !== 'oui');
         if (ff) actions = '<button class="btn green" data-act="factureFaite" data-id="' + ff.id + '">Facture finale faite</button>';
@@ -870,7 +892,7 @@
 
     const delaiTxt = d.delaiRelance ? d.delaiRelance + ' jours (propre à ce devis)' : delai('relance_client') + ' jours (par défaut)';
 
-    const retour = { devis_a_faire: ['#/devis', 'Devis à faire'], devis_envoye: ['#/relances', 'Relances clients'], commande: ['#/commandes', 'Devis validé'], materiel: ['#/planning', 'Planning'], planifie: ['#/planning', 'Planning'], en_cours: ['#/planning', 'Planning'], termine: ['#/facturer', 'À facturer'] }[d.etape] || ['#/archives', 'Archives'];
+    const retour = { devis_a_faire: ['#/devis', 'Devis à faire'], devis_envoye: ['#/relances', 'Relances clients'], commande: mod('materiel') ? ['#/commandes', 'Devis validé'] : ['#/planning', 'Planning'], materiel: ['#/planning', 'Planning'], planifie: ['#/planning', 'Planning'], en_cours: ['#/planning', 'Planning'], termine: ['#/facturer', 'À facturer'] }[d.etape] || ['#/archives', 'Archives'];
     return '<a class="back" href="' + retour[0] + '">← ' + retour[1] + '</a>' +
       '<div class="page-head"><div><h1>' + esc(nomClient(d)) + '</h1><p>' + pillEtape(d) + (d.chantier ? ' · ' + esc(d.chantier) : '') + (d.demo === 'oui' ? ' · <span class="pill grey">démo</span>' : '') + '</p></div>' +
       '<div class="actions">' + actions + '<button class="btn" data-act="modifier" data-id="' + d.id + '">Modifier</button>' + btnRetour(d) + '</div></div>' +
@@ -896,8 +918,7 @@
           : '<button class="link" data-act="modifier" data-id="' + d.id + '">à indiquer</button>'],
         ['Chantier', esc(d.chantier)]
       ]) : '<p class="muted">Devis pas encore validé.</p>') + '</div>' +
-      '<div class="card"><h2>Matériel</h2>' +
-      blocMateriel(d, commandes, true) + '</div>' +
+      (mod('materiel') ? '<div class="card"><h2>Matériel</h2>' + blocMateriel(d, commandes, true) + '</div>' : '') +
       '</div>' +
       '<div>' +
       '<div class="card"><h2>Localisation</h2>' + blocLocalisation(d) + '</div>' +
@@ -909,7 +930,7 @@
           ['Terminé le', fr(d.dateFinChantier)]
         ]) + blocTemps(d) + '<div class="progress-line" style="margin:12px 0 4px"><div class="progress"><span style="width:' + (Number(d.avancement) || 0) + '%"></span></div><strong>' + (Number(d.avancement) || 0) + ' %</strong></div>'
         : '<p class="muted">Pas encore planifié.</p>' + (d.tempsPrevu ? '<p class="small">Temps prévu : <strong>' + temps(d.tempsPrevu) + '</strong></p>' : '')) + '</div>' +
-      (['en_cours', 'termine', 'facture'].indexOf(d.etape) >= 0 || d.pvStatut || (S.dossier.documents || []).some((x) => x.type !== 'devis')
+      (mod('pv') && (['en_cours', 'termine', 'facture'].indexOf(d.etape) >= 0 || d.pvStatut || (S.dossier.documents || []).some((x) => x.type !== 'devis'))
         ? '<div class="card"><h2>PV de réception</h2>' + blocPV(d, S.dossier.documents || []) + '</div>' : '') +
       '<div class="card"><h2>Factures</h2>' + (factures.length ? '<ul class="mini-list">' + factures.map((f) =>
         '<li><span>' + (f.type === 'finale' ? 'Facture finale' : 'Intermédiaire ' + esc(f.pourcentage) + ' %') + '<br><span class="muted small">demandée le ' + fr(f.dateDemande) + (f.commentaire ? ' · ' + esc(f.commentaire) : '') + '</span></span>' +
@@ -920,8 +941,8 @@
             (f.type === 'intermediaire' ? '<button class="btn ghost" data-act="modifFacture" data-id="' + f.id + '">Modifier</button><button class="btn ghost danger" data-act="supprFacture" data-id="' + f.id + '">Supprimer</button>' : '')) +
         '</span></li>').join('') + '</ul>'
         : '<p class="muted">Aucune facture demandée.</p>') + '</div>' +
-      '<div class="card"><h2>Documents</h2>' + blocDocuments(d, S.dossier.documents || []) + '</div>' +
-      '<div class="card"><h2>Discussion du chantier</h2>' + blocDiscussion(d, commentaires) + '</div>' +
+      (mod('documents') ? '<div class="card"><h2>Documents</h2>' + blocDocuments(d, S.dossier.documents || []) + '</div>' : '') +
+      (mod('discussion') ? '<div class="card"><h2>Discussion du chantier</h2>' + blocDiscussion(d, commentaires) + '</div>' : '') +
       '<div class="card"><h2>Historique</h2><ul class="history">' + historique.map((h) =>
         '<li><span class="when">' + fr(h.date) + '</span><span><strong>' + esc(h.action) + '</strong>' + (h.note ? ' – ' + esc(h.note) : '') + ' <span class="muted">· ' + esc(h.qui) + '</span></span></li>').join('') + '</ul></div>' +
       '<div class="card"><h2>Statut du dossier</h2><p class="muted small" style="margin-top:0">En cas d\'erreur, revenez à l\'étape précédente ou supprimez le dossier. Chaque changement est noté dans l\'historique avec son motif.</p>' +
@@ -1126,13 +1147,13 @@
     const miens = ds.filter((d) => (d.techniciens || '').split(',').indexOf(moi()) >= 0);
     const autres = ds.filter((d) => miens.indexOf(d) < 0);
     const carte = (d) => {
-      const dem = S.data.commandes.filter((c) => c.dossierId === d.id && !passee(c)).length;
+      const dem = mod('materiel') ? S.data.commandes.filter((c) => c.dossierId === d.id && !passee(c)).length : 0;
       return '<a class="terrain-card" href="#/terrain/' + d.id + '"><div class="t">' + esc(nomChantier(d)) + '</div>' +
         '<div class="when">' + (datesChantier(d) || 'date à définir') + (d.lieu ? ' · ' + esc(d.lieu) : '') + '</div>' +
         (d.zone || dem || (S.data.nonLus || {})[d.id] ? '<div style="margin:-4px 0 10px">' + pillMessages(d.id) + ' ' + pillZone(d.zone, d.distanceKm) + (dem ? ' <span class="pill orange">' + dem + ' demande(s) de matériel</span>' : '') + '</div>' : '') +
         '<div class="progress-line"><div class="progress"><span style="width:' + (Number(d.avancement) || 0) + '%"></span></div><strong>' + (Number(d.avancement) || 0) + ' %</strong></div></a>';
     };
-    return '<div class="page-head"><div><h1>Chantiers</h1><p>Touchez un chantier pour l\'avancement, la discussion, le matériel et les documents.</p></div></div>' +
+    return '<div class="page-head"><div><h1>Chantiers</h1><p>Touchez un chantier pour ouvrir sa fiche terrain.</p></div></div>' +
       (miens.length ? '<h2 class="section-title" style="margin-top:0">Mes chantiers</h2>' + miens.map(carte).join('') : (autres.length ? '' : vide('Aucun chantier planifié pour l\'instant.'))) +
       (autres.length ? '<h2 class="section-title">' + (miens.length ? 'Autres chantiers' : 'Chantiers planifiés') + '</h2>' + autres.map(carte).join('') : '');
   }
@@ -1164,17 +1185,17 @@
     const tuile = (n, lib, filtre, alerte) => (filtre ? '<button type="button" data-techfiltre="' + filtre + '"' : '<div') + ' class="stat' + (alerte && n ? ' alert' : '') + '">' +
       '<div class="n">' + n + '</div><div class="l">' + lib + '</div>' + (filtre ? '</button>' : '</div>');
     return '<div class="page-head"><div><h1>Bonjour ' + esc(prenom(moi())) + '</h1><p>' + fr(t, true) + '</p></div></div>' +
-      (!p && jourTravaille(t) && !congeDuJour(moi(), t) ? '<a class="note-orange" href="#/journee" style="display:block;text-decoration:none">📋 Ta journée n\'est pas encore déclarée. <strong>La remplir</strong></a>' : '') +
+      (mod('presences') && !p && jourTravaille(t) && !congeDuJour(moi(), t) ? '<a class="note-orange" href="#/journee" style="display:block;text-decoration:none">📋 Ta journée n\'est pas encore déclarée. <strong>La remplir</strong></a>' : '') +
       carteNotifs() + carteMessages() + '<div style="height:16px"></div>' +
       '<div class="loupe" style="margin-bottom:16px"><input type="search" id="tech-q" placeholder="Rechercher un chantier : client, commune, n° de commande…" aria-label="Rechercher un chantier" autocomplete="off" value="' + esc(S.techQ || '') + '"></div>' +
       '<div class="stats tech" id="tech-tuiles" style="margin-bottom:16px">' +
       tuile(ajd.length, 'chantier(s) pour moi aujourd\'hui', 'jour', false) +
       tuile(enCours.filter(aLui).length, 'mes chantiers en cours', 'miens', false) +
-      tuile(nonLus, 'message(s) non lu(s)', 'messages', true) +
-      tuile(demandes, 'demande(s) de matériel en attente', '', false) + '</div>' +
+      (mod('discussion') ? tuile(nonLus, 'message(s) non lu(s)', 'messages', true) : '') +
+      (mod('materiel') ? tuile(demandes, 'demande(s) de matériel en attente', '', false) : '') + '</div>' +
       '<div class="actions" role="group" aria-label="Filtrer les chantiers" style="margin-bottom:12px" id="tech-filtres">' +
       [['encours', 'En cours (' + enCours.length + ')'], ['miens', 'Les miens'], ['jour', 'Aujourd\'hui'], ['messages', 'Messages non lus'], ['termines', 'Terminés (' + termines.length + ')']]
-        .map((f) => '<button type="button" class="btn small' + ((S.techFiltre || 'encours') === f[0] ? ' primary' : '') + '" data-techfiltre="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>' +
+        .filter((f) => f[0] !== 'messages' || mod('discussion')).map((f) => '<button type="button" class="btn small' + ((S.techFiltre || 'encours') === f[0] ? ' primary' : '') + '" data-techfiltre="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>' +
       '<div id="tech-liste">' + enCours.slice().sort(tri).map(carte).join('') + termines.map(carte).join('') + '</div>' +
       '<p class="muted small" id="tech-vide" hidden>Aucun chantier ne correspond.</p>';
   }
@@ -1210,15 +1231,15 @@
       '<div class="card"><h2>Avancement</h2><div class="slider-box"><div class="pct" id="pct-val">' + pct + ' %</div>' +
       '<input type="range" min="0" max="100" step="5" value="' + pct + '" id="pct" aria-label="Avancement du chantier en pourcentage"' + (fini ? ' disabled' : '') + '></div>' +
       '<p class="muted small" style="text-align:center;margin:4px 0 0">Glissez puis relâchez : c\'est enregistré tout seul.</p></div>' +
-      '<div class="card"><h2>Discussion</h2>' + blocDiscussion(d, commentaires) + '</div>' +
-      '<div class="card"><h2>Matériel</h2>' + blocMateriel(d, commandes || [], false) + '</div>' +
+      (mod('discussion') ? '<div class="card"><h2>Discussion</h2>' + blocDiscussion(d, commentaires) + '</div>' : '') +
+      (mod('materiel') ? '<div class="card"><h2>Matériel</h2>' + blocMateriel(d, commandes || [], false) + '</div>' : '') +
       (!fini ? '<div class="card"><h2>Fin de chantier et facturation</h2><div class="stack">' +
         '<button class="btn big" data-act="factInter" data-id="' + d.id + '">Demander une facture intermédiaire</button>' +
         '<button class="btn green big" data-act="termine" data-id="' + d.id + '">Chantier terminé</button></div>' +
         (inter.length ? '<p class="muted small" style="margin-bottom:0">Déjà demandé : ' + inter.map((f) => esc(f.pourcentage) + ' %' + (f.faite === 'oui' ? ' (facturé)' : '')).join(', ') + '</p>' : '') + '</div>'
         : '<div class="card"><p style="margin:0"><span class="pill green">Chantier terminé</span> ' + (d.dateFinChantier ? 'le ' + fr(d.dateFinChantier) : '') + '</p></div>') +
-      '<div class="card"><h2>PV de réception</h2>' + blocPV(d, S.dossier.documents || []) + '</div>' +
-      '<div class="card"><h2>Documents</h2>' + blocDocuments(d, S.dossier.documents || []) + '</div>';
+      (mod('pv') ? '<div class="card"><h2>PV de réception</h2>' + blocPV(d, S.dossier.documents || []) + '</div>' : '') +
+      (mod('documents') ? '<div class="card"><h2>Documents</h2>' + blocDocuments(d, S.dossier.documents || []) + '</div>' : '');
   }
 
   /* ================================================================
@@ -1256,6 +1277,7 @@
 
   /** Tableau de bord : chantiers avec des messages non lus */
   function carteMessages() {
+    if (!mod('discussion')) return '';
     const der = S.data.derniersMessages || {};
     const ids = Object.keys(S.data.nonLus || {}).filter((id) => parId(id))
       .sort((a, b) => ((der[b] || {}).date || '') < ((der[a] || {}).date || '') ? -1 : 1);
@@ -1274,7 +1296,8 @@
     const t = today();
     const techs = techniciens();
     if (!techs.length) return '<div class="card"><h2>Équipe aujourd\'hui</h2><p class="muted small">Ajoutez les techniciens dans les réglages.</p></div>';
-    const conges = (S.data.conges || []).filter((c) => c.statut === 'demande').length;
+    const conges = mod('conges') ? (S.data.conges || []).filter((c) => c.statut === 'demande').length : 0;
+    if (!mod('presences')) return conges ? '<div class="card"><h2>Absences</h2><p style="margin:0"><a href="#/conges">' + conges + ' demande(s) d\'absence à valider</a></p></div>' : '';
     return '<div class="card"><h2>Équipe aujourd\'hui <span><a class="btn ghost" href="#/equipe">Voir la semaine</a></span></h2><ul class="mini-list">' +
       techs.map((u) => {
         const p = pointageDe(u.email, t);
@@ -1734,7 +1757,7 @@
     const heures = (cur) => Array.from({ length: 24 }, (_, h) => opt(h, cur, h + ' h')).join('');
     const smsOk = r.smsActif === 'oui';
 
-    const mails = S.data.mails.map((m) => {
+    const mails = S.data.mails.filter((m) => !MAILS_MODULE[m.cle] || mod(MAILS_MODULE[m.cle])).map((m) => {
       const jours = String(m.jours || '').split(',');
       const k = m.cle;
       const immediat = MAILS_IMMEDIATS.indexOf(k) >= 0;
@@ -1777,7 +1800,11 @@
 
     const users = S.data.users.map((u, i) => ligneUser(u, i)).join('');
     return '<div class="page-head"><div><h1>Réglages</h1><p>Tout ce que l\'entreprise peut adapter sans toucher au code.</p></div></div>' +
-      '<form class="card" id="f-reglages"><h2>Entreprise et agenda</h2>' +
+      '<form class="card" id="f-reglages"><h2>Parties de l\'appli</h2>' +
+      '<p class="muted small" style="margin-top:0">Cochez les parties que l\'entreprise utilise. Une partie décochée disparaît des menus, des fiches et des écrans des techniciens, et ses mails ne partent plus. Rien n\'est effacé : en la recochant, tout revient comme avant.</p>' +
+      '<div class="modules">' + MODULES.map((x) => '<label class="module"><input type="checkbox" name="module" value="' + x[0] + '"' + (mod(x[0]) ? ' checked' : '') + '>' +
+        '<span><strong>' + x[1] + '</strong><small>' + x[2] + '</small></span></label>').join('') + '</div>' +
+      '<h2 style="margin-top:24px">Entreprise et agenda</h2>' +
       '<div class="row2"><label class="field"><span>Nom de l\'entreprise</span><input type="text" name="entreprise" value="' + esc(r.entreprise) + '"></label>' +
       '<label class="field"><span>Adresse contact</span><input type="email" name="emailContact" value="' + esc(r.emailContact) + '"><small>Reçoit les mails quand aucune adresse n\'est précisée.</small></label></div>' +
       '<label class="field"><span>Adresse qui reçoit les réponses</span><input type="email" name="emailReponses" value="' + esc(r.emailReponses || '') + '" placeholder="Ex. : sarl.elechabitat@gmail.com">' +
@@ -2565,11 +2592,11 @@
         titre: 'Chantier terminé ?', sousTitre: esc(nomChantier(d)),
         corps: '<p>L\'avancement passera à 100 % et un mail préviendra qu\'il faut facturer.</p>' +
           champ('Commentaire de fin (facultatif)', '<textarea name="commentaire" rows="3"></textarea>') +
-          '<h3 style="font-size:15px;margin:18px 0 10px;color:var(--navy)">PV de réception (facultatif)</h3>' + champsPV(true),
+          (mod('pv') ? '<h3 style="font-size:15px;margin:18px 0 10px;color:var(--navy)">PV de réception (facultatif)</h3>' + champsPV(true) : ''),
         bouton: 'Oui, chantier terminé', classe: 'green',
-        apres: brancherPV,
+        apres: mod('pv') ? brancherPV : null,
         valider: async (v, form) => {
-          const pv = lirePV(v, form, true);
+          const pv = mod('pv') ? lirePV(v, form, true) : { statut: '', reserves: '', pv: [], res: [] };
           await envoyerFichiersPV(d.id, pv);
           await agir('chantierTermine', { id, commentaire: v.commentaire, pvStatut: pv.statut, reserves: pv.reserves },
             pv.statut === 'avec_reserves' ? 'Chantier terminé, réserves signalées par mail' : 'Chantier terminé, facturation prévenue');
@@ -3250,6 +3277,9 @@
         const fd = new FormData(ev.target);
         fd.forEach((val, k) => { v[k] = String(val).trim(); });
         delete v.jourOuvre;
+        delete v.module;
+        const coches = Array.from(ev.target.querySelectorAll('input[name=module]:checked')).map((c) => c.value);
+        MODULES.forEach((x) => { v['mod_' + x[0]] = coches.indexOf(x[0]) >= 0 ? 'oui' : 'non'; });
         const jo = Array.from(ev.target.querySelectorAll('input[name=jourOuvre]:checked')).map((c) => c.value);
         if (!jo.length) { toast('Cochez au moins un jour travaillé.'); return; }
         v.joursOuvres = [1, 2, 3, 4, 5, 6, 0].filter((n) => jo.indexOf(String(n)) >= 0).join(',');

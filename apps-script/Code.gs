@@ -25,7 +25,7 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
-const VERSION_PROGRAMME = '2026-11-29 n°20';
+const VERSION_PROGRAMME = '2026-11-30 n°21';
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -94,6 +94,8 @@ const ETAPES = {
 
 const REGLAGES_DEFAUT = {
   entreprise: 'Elec Habitat',
+  // Modules de l'appli : « non » = la partie est coupée (menus, écrans, boutons et mails), les données restent
+  mod_materiel: 'oui', mod_pv: 'oui', mod_discussion: 'oui', mod_documents: 'oui', mod_presences: 'oui', mod_conges: 'oui',
   motsCles: 'devis',
   // Point de départ des trajets (zones à vol d'oiseau)
   departNom: 'Centre d\'Heugas',
@@ -194,6 +196,38 @@ const MAILS_DEFAUT = [
     'Planning modifié dans l\'agenda : {chantier}',
     'Bonjour,\n\nUne intervention du chantier {chantier} a été changée directement dans l\'agenda Google.\n\n{changement}\n\nL\'appli a été mise à jour.', 'non', 'non']
 ];
+
+/**
+ * Modules activables dans les réglages : mails et actions qui en dépendent.
+ * Un module coupé n'envoie plus ses mails et refuse ses actions ; les données déjà saisies sont gardées.
+ */
+const MODULES = {
+  materiel: { nom: 'Commande de matériel', mails: ['commande_materiel', 'materiel_demande', 'livraison', 'reception', 'reception_nc'],
+    actions: ['ajouterCommande', 'modifierCommande', 'demanderMateriel', 'receptionCommande', 'annulerReception'] },
+  pv: { nom: 'PV de réception', mails: ['pv_reserves'], actions: ['enregistrerPV'] },
+  discussion: { nom: 'Discussion des chantiers', mails: ['nouveau_message'], actions: ['commentaire'] },
+  documents: { nom: 'Documents des chantiers', mails: [], actions: [] },
+  presences: { nom: 'Présences et trajets', mails: ['presence'], actions: ['enregistrerPointage', 'trajetsPdf'] },
+  conges: { nom: 'Congés et absences', mails: ['conge_demande', 'conge_reponse'], actions: ['demanderConge', 'deciderConge'] }
+};
+
+function moduleActif_(cle, reg) {
+  return (reg || lireReglages_())['mod_' + cle] !== 'non';
+}
+
+/** Module coupé dont dépend ce mail ou cette action (null si tout est actif) */
+function moduleCoupe_(type, cle, reg) {
+  reg = reg || lireReglages_();
+  const k = Object.keys(MODULES).filter(function (m) { return MODULES[m][type].indexOf(cle) >= 0; })[0];
+  return k && !moduleActif_(k, reg) ? k : null;
+}
+
+/** Libellés des étapes : sans la commande de matériel, un devis validé attend simplement d'être planifié */
+function etapesAffichees_(reg) {
+  const e = JSON.parse(JSON.stringify(ETAPES));
+  if (!moduleActif_('materiel', reg)) { e.commande = 'Devis validé (à planifier)'; e.materiel = 'Devis validé (à planifier)'; }
+  return e;
+}
 
 /** Mails envoyés sur le moment (pas d'heure ni de jours d'envoi) */
 const MAILS_IMMEDIATS = ['nouvelle_commande', 'reception_nc', 'pv_reserves', 'conge_demande', 'conge_reponse', 'agenda_modifie', 'nouveau_message'];
@@ -537,6 +571,8 @@ function router_(action, d, user) {
     trajetsPdf: function () { return trajetsPdf_(d, user); },
     chercherAgenda: function () { adminSeul_(user); return chercherAgenda_(d); }
   };
+  const coupe = moduleCoupe_('actions', action);
+  if (coupe) throw erreur_('La partie « ' + MODULES[coupe].nom + ' » est désactivée dans les réglages.');
   if (lectures[action]) return lectures[action]();
 
   const ecritures = {
@@ -705,7 +741,7 @@ function boot_(user) {
   const pourMoi = function (x) { return admin || x.email === user.email; };
   return {
     user: user,
-    etapes: ETAPES,
+    etapes: etapesAffichees_(reg),
     reglages: regPublics,
     typesDocs: typesDocs_(),
     mesDocs: docsDe_(user),
@@ -2440,6 +2476,7 @@ function repartir_(m, toCsv) {
 
 function envoyer_(m, vars, cleRelance) {
   const reg = lireReglages_();
+  if (moduleCoupe_('mails', m.cle, reg)) return;
   const to = destinataires_(m, vars);
   let sujet = remplir_(m.objet, vars);
   if (reg.modeTest === 'oui') sujet = '[TEST] ' + sujet;
@@ -2576,8 +2613,10 @@ function lancerRelances_(now) {
   jourSemaine = jourSemaine === 0 ? 7 : jourSemaine;
   const etat = etatRelances_();
 
+  const reg = lireReglages_();
   all_('Mails').forEach(function (m) {
     if (m.active !== 'oui' || m.heure === '' || MAILS_IMMEDIATS.indexOf(m.cle) >= 0) return;
+    if (moduleCoupe_('mails', m.cle, reg)) return;
     if (Number(m.heure) !== heure) return;
     const jours = String(m.jours || '').split(',').map(function (x) { return x.trim(); });
     if (jours.indexOf(String(jourSemaine)) < 0) return;
@@ -2625,9 +2664,10 @@ function envoyerRecap_(m, today) {
     .map(function (d) { return ligne(d, 'rdv du ' + formatFr_(d.dateRdv)); }));
   bloc('Clients à relancer', dossiers.filter(function (d) { return d.etape === 'devis_envoye' && d.prochaineRelance <= today; })
     .map(function (d) { return ligne(d, 'devis ' + d.numDevis + ', relance prévue le ' + formatFr_(d.prochaineRelance)); }));
-  bloc('Matériel à commander', dossiers.filter(function (d) { return d.etape === 'commande'; })
+  const avecMateriel = moduleActif_('materiel', reg);
+  if (avecMateriel) bloc('Matériel à commander', dossiers.filter(function (d) { return d.etape === 'commande'; })
     .map(function (d) { return ligne(d, 'validé le ' + formatFr_(d.dateValidation)); }));
-  const cmd = all_('Commandes').filter(function (c) { const d = parId[c.dossierId]; return d && ['facture', 'refuse', 'ignore'].indexOf(d.etape) < 0; });
+  const cmd = !avecMateriel ? [] : all_('Commandes').filter(function (c) { const d = parId[c.dossierId]; return d && ['facture', 'refuse', 'ignore'].indexOf(d.etape) < 0; });
   bloc('Matériel demandé par les techniciens', cmd.filter(function (c) { return c.statut === 'demandee'; })
     .map(function (c) { return ligne(parId[c.dossierId], (c.demandePar ? c.demandePar + ' : ' : '') + String(c.demande || '').replace(/\n/g, ', ').slice(0, 120)); }));
   bloc('Réceptions non conformes', cmd.filter(function (c) { return c.receptionStatut === 'non_conforme'; })
@@ -2642,7 +2682,7 @@ function envoyerRecap_(m, today) {
     .map(function (d) { return ligne(d, d.chantier); }));
   bloc('Chantiers en cours', dossiers.filter(function (d) { return d.etape === 'en_cours'; })
     .map(function (d) { return ligne(d, (d.chantier || '') + ' – ' + (d.avancement || 0) + ' %'); }));
-  const congesAttente = all_('Conges').filter(function (c) { return c.statut === 'demande'; });
+  const congesAttente = !moduleActif_('conges', reg) ? [] : all_('Conges').filter(function (c) { return c.statut === 'demande'; });
   if (congesAttente.length) {
     sections.push('<h3 style="font-size:15px;margin:20px 0 6px;color:#222468">Demandes d\'absence à valider (' + congesAttente.length + ')</h3><ul style="margin:0;padding-left:18px">' +
       congesAttente.map(function (c) { return '<li>' + echapper_(nomUtilisateur_(c.email)) + ' – ' + echapper_(c.motif) + ' ' + echapper_(libellePeriodeConge_(c)) + '</li>'; }).join('') + '</ul>');

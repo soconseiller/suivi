@@ -431,3 +431,11 @@ ol.etapes li { display: flex; gap: 10px; align-items: flex-start; font-size: 14p
 ol.etapes .num { flex: 0 0 24px; height: 24px; border-radius: 50%; background: var(--orange); color: #fff; font-weight: 700; font-size: 13px; display: grid; place-items: center; }
 /* iPhone installé : laisser la place à la barre d'état */
 @supports (padding-top: env(safe-area-inset-top)) { .topbar { padding-top: env(safe-area-inset-top); } }
+
+/* Réglages : parties de l'appli (modules) */
+.modules { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.module { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid #dfe1ee; border-radius: 10px; cursor: pointer; background: #fff; }
+.module:has(input:checked) { border-color: var(--navy); background: #f4f5fb; }
+.module input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: var(--navy); }
+.module strong { display: block; color: var(--navy); }
+.module small { display: block; color: #6b6f85; font-size: 12.5px; line-height: 1.35; margin-top: 2px; }
