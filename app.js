@@ -1142,20 +1142,53 @@
    * ÉCRAN CHANTIER (TECHNICIEN, TÉLÉPHONE)
    * ================================================================ */
   function vueTerrain() {
-    const ds = S.data.dossiers.filter((d) => ouvert(d) && (['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)))
+    const enCours = S.data.dossiers.filter((d) => ouvert(d) && (['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)))
       .sort((a, b) => ((a.dateDebut || 'z') < (b.dateDebut || 'z') ? -1 : 1));
-    const miens = ds.filter((d) => (d.techniciens || '').split(',').indexOf(moi()) >= 0);
-    const autres = ds.filter((d) => miens.indexOf(d) < 0);
+    // Chantiers terminés (à facturer ou facturés) : masqués par défaut, du plus récent au plus ancien
+    const finDe = (d) => d.dateFinChantier || d.dateCloture || d.dateFin || '';
+    const termines = S.data.dossiers.filter((d) => (d.etape === 'termine' || d.etape === 'facture') && (d.dateDebut || d.dateFinChantier))
+      .sort((a, b) => (finDe(a) > finDe(b) ? -1 : 1));
+    const miens = enCours.filter((d) => (d.techniciens || '').split(',').indexOf(moi()) >= 0);
+    const autres = enCours.filter((d) => miens.indexOf(d) < 0);
     const carte = (d) => {
+      const fini = d.etape === 'termine' || d.etape === 'facture';
       const dem = mod('materiel') ? S.data.commandes.filter((c) => c.dossierId === d.id && !passee(c)).length : 0;
-      return '<a class="terrain-card" href="#/terrain/' + d.id + '"><div class="t">' + esc(nomChantier(d)) + '</div>' +
-        '<div class="when">' + (datesChantier(d) || 'date à définir') + (d.lieu ? ' · ' + esc(d.lieu) : '') + '</div>' +
-        (d.zone || dem || (S.data.nonLus || {})[d.id] ? '<div style="margin:-4px 0 10px">' + pillMessages(d.id) + ' ' + pillZone(d.zone, d.distanceKm) + (dem ? ' <span class="pill orange">' + dem + ' demande(s) de matériel</span>' : '') + '</div>' : '') +
+      const texte = sansAccent([nomChantier(d), nomClient(d), d.lieu, d.chantier, d.numCommande, d.numDevis,
+        (d.techniciens || '').split(',').filter(Boolean).map(nomUser).join(' ')].join(' '));
+      return '<a class="terrain-card" href="#/terrain/' + d.id + '" data-texte="' + esc(texte) + '" data-fini="' + (fini ? '1' : '') + '"><div class="t">' + esc(nomChantier(d)) + '</div>' +
+        '<div class="when">' + (fini ? (d.etape === 'facture' ? 'Facturé' : 'Terminé') + (finDe(d) ? ' le ' + fr(finDe(d)) : '') : (datesChantier(d) || 'date à définir')) + (d.lieu ? ' · ' + esc(d.lieu) : '') + '</div>' +
+        (d.zone || dem || (S.data.nonLus || {})[d.id] || fini ? '<div style="margin:-4px 0 10px">' + (fini ? pillEtape(d) + ' ' : '') + pillMessages(d.id) + ' ' + pillZone(d.zone, d.distanceKm) + (dem ? ' <span class="pill orange">' + dem + ' demande(s) de matériel</span>' : '') + '</div>' : '') +
         '<div class="progress-line"><div class="progress"><span style="width:' + (Number(d.avancement) || 0) + '%"></span></div><strong>' + (Number(d.avancement) || 0) + ' %</strong></div></a>';
     };
-    return '<div class="page-head"><div><h1>Chantiers</h1><p>Touchez un chantier pour ouvrir sa fiche terrain.</p></div></div>' +
-      (miens.length ? '<h2 class="section-title" style="margin-top:0">Mes chantiers</h2>' + miens.map(carte).join('') : (autres.length ? '' : vide('Aucun chantier planifié pour l\'instant.'))) +
-      (autres.length ? '<h2 class="section-title">' + (miens.length ? 'Autres chantiers' : 'Chantiers planifiés') + '</h2>' + autres.map(carte).join('') : '');
+    const voir = !!S.terrainTermines;
+    return '<div class="page-head"><div><h1>Chantiers</h1><p>Touchez un chantier pour ouvrir sa fiche terrain.</p></div>' +
+      (termines.length ? '<div class="actions"><button type="button" class="btn' + (voir ? ' primary' : '') + '" id="terrain-termines" aria-pressed="' + voir + '">' +
+        (voir ? 'Masquer' : 'Afficher') + ' les chantiers terminés (' + termines.length + ')</button></div>' : '') + '</div>' +
+      '<div class="loupe" style="margin-bottom:16px"><svg class="loupe-ico" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
+      '<input type="search" id="terrain-q" placeholder="Rechercher un chantier : client, commune, technicien, n° de devis…" aria-label="Rechercher un chantier" autocomplete="off" value="' + esc(S.terrainQ || '') + '"></div>' +
+      '<div id="terrain-liste">' +
+      (miens.length ? '<div class="terrain-groupe"><h2 class="section-title" style="margin-top:0">Mes chantiers</h2>' + miens.map(carte).join('') + '</div>' : '') +
+      (autres.length ? '<div class="terrain-groupe"><h2 class="section-title"' + (miens.length ? '' : ' style="margin-top:0"') + '>' + (miens.length ? 'Autres chantiers' : 'Chantiers en cours et planifiés') + '</h2>' + autres.map(carte).join('') + '</div>' : '') +
+      (termines.length ? '<div class="terrain-groupe" data-groupe="termines"><h2 class="section-title">Chantiers terminés</h2>' + termines.map(carte).join('') + '</div>' : '') +
+      '</div>' +
+      '<p class="muted small" id="terrain-vide" hidden>' + (enCours.length || termines.length ? 'Aucun chantier ne correspond.' : 'Aucun chantier planifié pour l\'instant.') + '</p>';
+  }
+  /** Liste des chantiers : recherche à plusieurs mots ; les terminés n'apparaissent que sur demande (la recherche les inclut) */
+  function filtrerTerrain() {
+    const mots = motsDe(S.terrainQ || '');
+    let n = 0;
+    document.querySelectorAll('#terrain-liste .terrain-groupe').forEach((g) => {
+      let vus = 0;
+      g.querySelectorAll('.terrain-card').forEach((c) => {
+        const ok = (!c.dataset.fini || S.terrainTermines || mots.length) && mots.every((m) => c.dataset.texte.indexOf(m) >= 0);
+        c.hidden = !ok;
+        if (ok) vus++;
+      });
+      g.hidden = !vus;
+      n += vus;
+    });
+    const v = $('#terrain-vide');
+    if (v) v.hidden = n > 0;
   }
 
   /** Tableau de bord du technicien : recherche, chiffres, chantiers du jour, tous les chantiers en cours */
@@ -3173,6 +3206,19 @@
       s.oninput = () => resultatsRecherche(s.value);
     }
     if (page === 'journee' || (page === '' && $('#f-journee'))) brancherJournee();
+    if (page === 'terrain' && $('#terrain-q')) {
+      const q = $('#terrain-q');
+      q.oninput = () => { S.terrainQ = q.value; filtrerTerrain(); };
+      const b = $('#terrain-termines');
+      if (b) b.onclick = () => {
+        S.terrainTermines = !S.terrainTermines;
+        b.classList.toggle('primary', S.terrainTermines);
+        b.setAttribute('aria-pressed', String(S.terrainTermines));
+        b.textContent = (S.terrainTermines ? 'Masquer' : 'Afficher') + b.textContent.replace(/^(Masquer|Afficher)/, '');
+        filtrerTerrain();
+      };
+      filtrerTerrain();
+    }
     if (page === '' && $('#tech-q')) {
       const q = $('#tech-q');
       q.oninput = () => { S.techQ = q.value; filtrerTech(); };
