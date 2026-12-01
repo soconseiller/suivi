@@ -1178,7 +1178,7 @@
     const sel = (nom, lib, opts) => '<label class="field filtre"><span>' + lib + '</span><select data-filtre="' + nom + '"><option value="">Tous</option>' +
       opts.map((o) => '<option value="' + esc(o[0]) + '"' + (f[nom] === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select></label>';
     const actifs = FILTRES.filter((k) => f[k]).length;
-    return '<details class="card filtres" id="' + cle + '-filtres"' + (actifs || f.ouvert ? ' open' : '') + '><summary>Filtres et tri' +
+    return '<details class="card filtres" id="' + cle + '-filtrage"' + (actifs || f.ouvert ? ' open' : '') + '><summary>Filtres et tri' +
       ' <span class="pill' + (actifs ? ' orange' : '') + '" data-filtres-nb>' + (actifs ? actifs + ' actif' + (actifs > 1 ? 's' : '') : 'aucun') + '</span>' +
       ' <span class="muted small" data-filtres-compte></span></summary>' +
       '<div class="filtres-grille">' +
@@ -1256,7 +1256,7 @@
   }
   /** Met à jour le bandeau (nombre de filtres actifs, chantiers trouvés) */
   function majBandeau(cle, n) {
-    const b = $('#' + cle + '-filtres');
+    const b = $('#' + cle + '-filtrage');
     if (!b) return;
     const actifs = FILTRES.filter((k) => filtresDe(cle)[k]).length;
     const nb = b.querySelector('[data-filtres-nb]');
@@ -1265,7 +1265,7 @@
     b.querySelector('[data-filtres-compte]').textContent = '· ' + n + ' chantier' + (n > 1 ? 's' : '');
   }
   function brancherFiltres(cle, refiltrer) {
-    const b = $('#' + cle + '-filtres');
+    const b = $('#' + cle + '-filtrage');
     if (!b) return;
     const f = S.filtres[cle];
     b.ontoggle = () => { f.ouvert = b.open; };
