@@ -425,7 +425,7 @@
       receptions: !mod('materiel') ? 0 : S.data.commandes.filter((c2) => passee(c2) && ouvert(parId(c2.dossierId)) && recepOuverte(c2) && c2.dateLivraison && c2.dateLivraison <= today()).length,
       receptionsRetard: !mod('materiel') ? 0 : S.data.commandes.filter((c2) => ouvert(parId(c2.dossierId)) && (enRetard.reception(c2) || c2.receptionStatut === 'non_conforme')).length,
       aPlanifier: dOuverts.filter((d) => ['commande', 'materiel'].indexOf(d.etape) >= 0 && !d.dateDebut).length,
-      enCours: ds.filter((d) => d.etape === 'en_cours').length,
+      enCours: ds.filter((d) => d.etape === 'en_cours' && (Number(d.avancement) || 0) < 100).length,
       planifies: dOuverts.filter((d) => ['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)).length,
       factures: fs.filter((f) => f.faite !== 'oui' && parId(f.dossierId)).length,
       jourNonDeclare: mod('presences') && !(S.data.pointages || []).some((p) => p.email === moi() && p.date === today()) ? 1 : 0
@@ -628,7 +628,8 @@
         '<div class="bar-row"><span>' + esc(m) + '</span><div class="bar-track"><div class="bar-fill" style="width:' + Math.round((100 * motifs[m]) / maxM) + '%"></div></div><span class="v">' + motifs[m] + '</span></div>').join('') + '</div>'
       : '<p class="muted small">Aucun devis refusé pour l\'instant.</p>';
 
-    const chantiers = ds.filter((d) => d.etape === 'en_cours' || d.etape === 'planifie').sort((a, b) => ((a.dateDebut || 'z') < (b.dateDebut || 'z') ? -1 : 1));
+    // Un chantier à 100 % compte comme terminé : il n'est plus dans la liste
+    const chantiers = ds.filter((d) => (d.etape === 'en_cours' || d.etape === 'planifie') && (Number(d.avancement) || 0) < 100).sort((a, b) => ((a.dateDebut || 'z') < (b.dateDebut || 'z') ? -1 : 1));
 
     const h = new Date().getHours();
     return '<div class="page-head"><div><h1>' + (h < 18 ? 'Bonjour' : 'Bonsoir') + ' ' + esc((u.nom || '').split(' ')[0]) + '</h1>' +
