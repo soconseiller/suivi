@@ -25,7 +25,7 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
-const VERSION_PROGRAMME = '2026-12-01 n°23';
+const VERSION_PROGRAMME = '2026-12-01 n°24';
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -41,10 +41,11 @@ const SCHEMA = {
     'tempsValeur', 'tempsUnite', 'tempsPrevu', 'tempsPlanifie', 'tempsPasse', 'tempsMaj',
     // Heures déclarées par les techniciens (« Ma journée ») : total, et détail par personne (JSON)
     'tempsDeclare', 'techsDeclares',
-    // Nature du rendez-vous de l'agenda : '' (devis), 'facture' (rappel de facture), 'sav' (intervention SAV)
-    'nature',
     // Reprise Kraaft : identifiant de la conversation Kraaft d'origine
-    'kraaft'],
+    'kraaft',
+    // Nature du rendez-vous de l'agenda : '' (devis), 'facture' (rappel de facture), 'sav' (intervention SAV)
+    // (toujours ajouter les nouvelles colonnes à la fin : les en-têtes sont réécrits à chaque mise à jour)
+    'nature'],
   // statut : demandee (liste envoyée par un technicien) → commandee (fournisseur et livraison saisis)
   Commandes: ['id', 'dossierId', 'statut', 'demande', 'demandePar', 'dateDemande', 'fournisseur', 'dateCommande',
     'dateLivraison', 'commentaire', 'demo', 'creeLe', 'receptionStatut', 'dateReception', 'receptionPar', 'numBL',
@@ -319,7 +320,7 @@ function installer() {
 }
 
 /** Version de la structure du Google Sheets. À augmenter quand on ajoute des colonnes ou des mails. */
-const STRUCT_V = '12';
+const STRUCT_V = '13';
 
 /**
  * Met à jour le Google Sheets d'une installation existante (nouvelles colonnes, nouveaux mails),
@@ -357,6 +358,15 @@ function miseAJourStructure_() {
     update_('Reglages', 'cle', 'zones', { valeur: REGLAGES_DEFAUT.zones });
     CACHE_ = {};
     try { recalculerDistances_(); } catch (e) { Logger.log('Zones : ' + e); }
+  }
+  // Version 12 → 13 : la colonne « nature » avait été insérée avant « kraaft ». Les en-têtes sont remis dans
+  // l'ordre ci-dessus ; la colonne « kraaft » retrouve donc ses identifiants Kraaft. Les natures écrites
+  // entre-temps (facture / sav) se trouvent dans « kraaft » : on les remet dans « nature ».
+  if (props.getProperty('STRUCT_V') === '12') {
+    all_('Dossiers').forEach(function (d) {
+      if (d.kraaft === 'facture' || d.kraaft === 'sav') update_('Dossiers', 'id', d.id, { nature: d.kraaft, kraaft: '' });
+    });
+    CACHE_ = {};
   }
   props.setProperty('STRUCT_V', STRUCT_V);
 }
