@@ -669,7 +669,8 @@
       '</div></div>' +
       '<div class="card"><h2>Motifs de refus</h2>' + motifsHtml + '</div>' +
       '<div class="card"><h2>Chantiers <span class="pill">' + chantiers.length + '</span></h2>' +
-      (chantiers.length ? '<input type="search" id="chantiers-q" placeholder="Rechercher un chantier…" autocomplete="off" aria-label="Rechercher un chantier" style="margin-bottom:8px">' +
+      (chantiers.length ? '<div class="loupe loupe-petite" style="margin-bottom:8px"><svg class="loupe-ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
+        '<input type="search" id="chantiers-q" placeholder="Rechercher un chantier…" autocomplete="off" aria-label="Rechercher un chantier"></div>' +
         '<ul class="mini-list" id="chantiers-liste" style="max-height:420px;overflow-y:auto">' + chantiers.map((d) =>
         '<li style="display:block" data-cherche="' + esc(sansAccent([nomChantier(d), nomClient(d), d.lieu, d.chantier, d.numDevis].join(' '))) + '"><a href="#/dossier/' + d.id + '">' + esc(nomChantier(d)) + '</a>' +
         '<div class="progress-line"><div class="progress"><span style="width:' + (Number(d.avancement) || 0) + '%"></span></div>' + (Number(d.avancement) || 0) + ' %</div></li>').join('') + '</ul>' +
@@ -1142,6 +1143,71 @@
   /* ================================================================
    * ÉCRAN CHANTIER (TECHNICIEN, TÉLÉPHONE)
    * ================================================================ */
+  /* ---------- Recherche avec suggestions : on tape, les chantiers qui correspondent s'affichent dessous, un clic choisit ----------
+   * opts.items() → [{ titre, sous, texte, groupe, toujours }] ; opts.choisir(item) ; opts.toutAuFocus : liste complète sans rien taper */
+  function suggestions(input, opts) {
+    const box = document.createElement('div');
+    box.className = 'loupe-res';
+    box.setAttribute('role', 'listbox');
+    box.hidden = true;
+    input.parentElement.appendChild(box);
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-expanded', 'false');
+    let liste = [], actif = -1;
+    const fermer = () => { box.hidden = true; actif = -1; input.setAttribute('aria-expanded', 'false'); };
+    const surligner = () => box.querySelectorAll('[data-i]').forEach((el) => {
+      el.classList.toggle('actif', Number(el.dataset.i) === actif);
+      if (Number(el.dataset.i) === actif) el.scrollIntoView({ block: 'nearest' });
+    });
+    const montrer = () => {
+      const mots = motsDe(opts.requete ? opts.requete() : input.value);
+      if (!mots.length && !opts.toutAuFocus) { fermer(); return; }
+      liste = opts.items().filter((it) => it.toujours || mots.every((m) => it.texte.indexOf(m) >= 0));
+      const vrais = liste.filter((it) => !it.toujours).length;
+      let groupe = null;
+      box.innerHTML = (vrais ? '' : '<div class="loupe-vide">Aucun chantier ne correspond.</div>') +
+        liste.slice(0, opts.max || 60).map((it, i) => {
+          const titre = it.groupe && it.groupe !== groupe ? '<div class="loupe-groupe">' + esc(it.groupe) + '</div>' : '';
+          groupe = it.groupe || groupe;
+          return titre + '<div class="loupe-item" role="option" data-i="' + i + '"><span><strong>' + esc(it.titre) + '</strong>' +
+            (it.sous ? '<small>' + esc(it.sous) + '</small>' : '') + '</span>' + (it.fin || '') + '</div>';
+        }).join('') + (vrais > (opts.max || 60) ? '<div class="loupe-vide">… et ' + (vrais - (opts.max || 60)) + ' autres : précisez la recherche.</div>' : '');
+      actif = mots.length && vrais ? 0 : -1;
+      box.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      surligner();
+    };
+    const choisir = (i) => { const it = liste[i]; if (!it) return; fermer(); opts.choisir(it); };
+    input.addEventListener('input', montrer);
+    input.addEventListener('focus', () => { if (opts.toutAuFocus || input.value) montrer(); });
+    input.addEventListener('blur', () => setTimeout(fermer, 150));
+    input.addEventListener('keydown', (ev) => {
+      if (box.hidden) { if (ev.key === 'ArrowDown') montrer(); return; }
+      const n = Math.min(liste.length, opts.max || 60);
+      if (ev.key === 'ArrowDown') { actif = Math.min(n - 1, actif + 1); surligner(); ev.preventDefault(); }
+      else if (ev.key === 'ArrowUp') { actif = Math.max(0, actif - 1); surligner(); ev.preventDefault(); }
+      else if (ev.key === 'Enter') { if (actif >= 0) { choisir(actif); ev.preventDefault(); } }
+      else if (ev.key === 'Escape') fermer();
+    });
+    // mousedown : garder le champ actif pendant le clic (sinon la liste se ferme avant)
+    box.addEventListener('mousedown', (ev) => ev.preventDefault());
+    box.addEventListener('click', (ev) => { const el = ev.target.closest('[data-i]'); if (el) choisir(Number(el.dataset.i)); });
+  }
+  /** Suggestions tirées des cartes d'une liste de chantiers : un clic ouvre le chantier */
+  function suggestionsCartes(input, selecteur) {
+    suggestions(input, {
+      items: () => Array.from(document.querySelectorAll(selecteur)).map((c) => ({
+        titre: (c.querySelector('.t') || c.querySelector('a') || c).textContent.trim(),
+        sous: Array.from(c.querySelectorAll('.when')).map((x) => x.textContent.trim()).join(' · '),
+        texte: c.dataset.texte || c.dataset.cherche || '',
+        lien: c.getAttribute('href') || (c.querySelector('a') || {}).getAttribute && c.querySelector('a').getAttribute('href'),
+        fin: '<span class="muted small">' + ((c.querySelector('.progress-line strong') || {}).textContent || '') + '</span>'
+      })),
+      choisir: (it) => { if (it.lien) location.hash = it.lien; }
+    });
+  }
+
   /* ---------- Filtres et tri des listes de chantiers (écran admin « Chantiers » et écran technicien) ----------
    * Chaque carte porte ses infos dans des attributs data-f… ; les filtres se cumulent et sont gardés
    * pendant la connexion (S.filtres), puis repartent à zéro au prochain chargement de l'appli. */
@@ -1538,10 +1604,18 @@
         '<option value="__autre"' + (sel === '__autre' ? ' selected' : '') + '>Autre lieu (dépôt, fournisseur…)</option>';
     };
     S.optionsJournee = optionsChantier;
+    // Pour la recherche à suggestions : chantiers dans l'ordre des groupes, puis « Autre lieu »
+    const enItem = (g) => (d) => ({ id: d.id, titre: nomChantier(d), sous: [nomClient(d) !== nomChantier(d) ? nomClient(d) : '', d.lieu].filter(Boolean).join(' · '), texte: texteDe(d), groupe: g });
+    S.itemsJournee = [].concat(
+      groupeAgenda.map(enItem('Dans l\'agenda le ' + fr(date))),
+      groupeMiens.map(enItem(estAdmin() && email !== moi() ? 'Ses autres chantiers' : 'Mes autres chantiers')),
+      groupeAutres.map(enItem('Autres chantiers')),
+      [{ id: '__autre', titre: 'Autre lieu (dépôt, fournisseur…)', sous: 'Taper l\'adresse ensuite', texte: '', toujours: true }]);
+    const nomDe = (id) => { const d = id && id !== '__autre' && parId(id); return d ? nomChantier(d) : id === '__autre' ? 'Autre lieu (dépôt, fournisseur…)' : ''; };
     const ligneLieu = (l) => '<div class="lieu-ligne" data-lieu' + (l.lat && !l.dossierId ? ' data-lat="' + esc(l.lat) + '" data-lng="' + esc(l.lng) + '"' : '') + '>' +
       '<div><div class="loupe loupe-petite"><svg class="loupe-ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
-      '<input type="search" name="lieu_q" placeholder="Rechercher : client, commune, n° de devis…" aria-label="Rechercher un chantier" autocomplete="off"></div>' +
-      '<select name="lieu_chantier" aria-label="Chantier">' + optionsChantier(l.dossierId || (l.libelle ? '__autre' : '')) + '</select>' +
+      '<input type="search" name="lieu_q" placeholder="Taper le client, la commune… ou toucher pour la liste" aria-label="Chantier" autocomplete="off" value="' + esc(nomDe(l.dossierId || (l.libelle ? '__autre' : ''))) + '"></div>' +
+      '<select name="lieu_chantier" aria-label="Chantier" hidden>' + optionsChantier(l.dossierId || (l.libelle ? '__autre' : '')) + '</select>' +
       '<input type="text" name="lieu_adresse" placeholder="Adresse ou commune du lieu" value="' + esc(!l.dossierId ? (l.libelle || '') : '') + '" style="margin-top:6px"' + (l.dossierId || !l.libelle ? ' hidden' : '') + '>' +
       '<div class="lieu-temps"><select name="lieu_temps" aria-label="Temps passé">' +
       [['journee', 'Toute la journée'], ['matin', 'Le matin'], ['apres_midi', 'L\'après-midi'], ['heures', 'Nombre d\'heures…']]
@@ -1612,21 +1686,33 @@
       if (!adr.hidden) adr.focus();
       delete l.dataset.lat; delete l.dataset.lng;
     };
-    // Loupe de chaque ligne : la liste des chantiers est refaite (les options masquées ne marchent pas sur iPhone)
-    zone.oninput = (ev) => {
-      if (ev.target.name !== 'lieu_q' || !S.optionsJournee) return;
-      const l = ev.target.closest('[data-lieu]');
+    // Chaque ligne : on tape, les chantiers qui correspondent s'affichent dessous, un toucher choisit
+    const brancherLigne = (l) => {
+      const q = l.querySelector('[name=lieu_q]');
+      if (!q || q.dataset.branche) return;
+      q.dataset.branche = '1';
+      q.dataset.choisi = q.value;
       const sel = l.querySelector('[name=lieu_chantier]');
-      const mots = motsDe(ev.target.value);
-      const avant = sel.value;
-      sel.innerHTML = S.optionsJournee(avant && avant !== '__autre' ? avant : '', mots);
-      const trouves = Array.from(sel.options).filter((o) => o.value && o.value !== '__autre');
-      // Un seul chantier trouvé : il est choisi directement
-      if (mots.length && trouves.length === 1 && !avant) {
-        sel.value = trouves[0].value;
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-      } else if (avant === '__autre') sel.value = '__autre';
+      suggestions(q, {
+        toutAuFocus: true, max: 80,
+        items: () => S.itemsJournee || [],
+        // Tant que le champ montre le chantier choisi, on propose toute la liste
+        requete: () => (q.value === q.dataset.choisi ? '' : q.value),
+        choisir: (it) => {
+          if (!sel.querySelector('option[value="' + it.id + '"]')) sel.innerHTML = S.optionsJournee(it.id);
+          sel.value = it.id;
+          q.value = q.dataset.choisi = it.titre;
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          q.blur();
+        }
+      });
+      // Champ vidé : plus de chantier choisi
+      q.addEventListener('input', () => { if (!q.value.trim() && sel.value) { sel.value = ''; sel.dispatchEvent(new Event('change', { bubbles: true })); } });
+      // On sélectionne tout le texte au toucher, pour retaper facilement
+      q.addEventListener('focus', () => { if (sel.value) q.select(); });
     };
+    zone.querySelectorAll('[data-lieu]').forEach(brancherLigne);
+    new MutationObserver(() => zone.querySelectorAll('[data-lieu]').forEach(brancherLigne)).observe(zone, { childList: true });
     zone.onclick = (ev) => {
       const b = ev.target.closest('[data-retirer-lieu]');
       if (b) { b.closest('[data-lieu]').remove(); if (!zone.children.length) zone.insertAdjacentHTML('beforeend', $('#tpl-lieu').innerHTML); }
@@ -1647,6 +1733,8 @@
       const l = ajouterLieu();
       l.dataset.lat = pos.lat; l.dataset.lng = pos.lng;
       l.querySelector('[name=lieu_chantier]').value = '__autre';
+      const lq = l.querySelector('[name=lieu_q]');
+      if (lq) lq.value = lq.dataset.choisi = 'Autre lieu (dépôt, fournisseur…)';
       const adr = l.querySelector('[name=lieu_adresse]');
       adr.hidden = false; adr.value = 'Position du téléphone (' + new Date().toTimeString().slice(0, 5) + ')';
       toast('Position ajoutée');
@@ -3360,6 +3448,7 @@
         });
         $('#chantiers-vide').hidden = n > 0;
       };
+      suggestionsCartes($('#chantiers-q'), '#chantiers-liste li');
     }
     if (page === '' && $('#loupe')) {
       const inp = $('#loupe');
@@ -3395,6 +3484,7 @@
     if (page === 'terrain' && $('#terrain-q')) {
       const q = $('#terrain-q');
       q.oninput = () => { S.terrainQ = q.value; filtrerTerrain(); };
+      suggestionsCartes(q, '#terrain-liste .terrain-card');
       const b = $('#terrain-termines');
       if (b) b.onclick = () => {
         S.terrainTermines = !S.terrainTermines;
@@ -3409,6 +3499,7 @@
     if (page === '' && $('#tech-q')) {
       const q = $('#tech-q');
       q.oninput = () => { S.techQ = q.value; filtrerTech(); };
+      suggestionsCartes(q, '#tech-liste .terrain-card');
       const choisir = (ev) => {
         const b = ev.target.closest('[data-techfiltre]');
         if (!b) return;

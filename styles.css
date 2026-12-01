@@ -456,3 +456,12 @@ ol.etapes .num { flex: 0 0 24px; height: 24px; border-radius: 50%; background: v
 .loupe-petite { margin: 0 0 6px; }
 .loupe-petite .loupe-ico { top: 11px; left: 12px; }
 .loupe-petite input { min-height: 40px; padding: 9px 12px 9px 38px; font-size: 15px; box-shadow: none; }
+
+/* Recherche à suggestions */
+.loupe-res .loupe-item { cursor: pointer; }
+.loupe-res .loupe-item.actif { background: var(--navy-soft); }
+.loupe-res .loupe-item strong { display: block; color: var(--navy); }
+.loupe-res .loupe-item small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.loupe-groupe { padding: 8px 14px 4px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); background: #fafbfd; border-bottom: 1px solid var(--line); }
+.lieu-ligne .loupe-petite { margin-bottom: 0; }
+.lieu-ligne .loupe-res { max-height: 340px; }
