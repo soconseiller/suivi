@@ -1867,7 +1867,8 @@
   function vueAgenda() {
     return '<div class="page-head"><div><h1>Chercher dans l\'agenda</h1><p>Plusieurs mots possibles : tous doivent se trouver dans le titre, les notes ou le lieu du rendez-vous.</p></div></div>' +
       '<form class="card" id="f-agenda">' + champ('Mots à chercher', input('mots', S.agendaMots || '', 'search', 'placeholder="ex. : devis dupont narrosse" autocomplete="off"')) +
-      '<div class="row2">' + champ('Du', input('du', addDays(today(), -180), 'date')) + champ('Au', input('au', addDays(today(), 180), 'date')) + '</div>' +
+      // Par défaut : les 18 derniers mois et les 8 prochains (2 ans au maximum pour une recherche)
+      '<div class="row2">' + champ('Du', input('du', S.agendaDu || addDays(today(), -540), 'date')) + champ('Au', input('au', S.agendaAu || addDays(today(), 240), 'date')) + '</div>' +
       '<button class="btn primary" type="submit">Chercher</button></form>' +
       '<div id="agenda-res" class="agenda-res" style="margin-top:16px"></div>';
   }
@@ -3522,8 +3523,10 @@
         ev.preventDefault();
         essayer(async () => {
           const v = Object.fromEntries(new FormData(f));
-          S.agendaMots = v.mots;
-          afficherResultatsAgenda(await api('chercherAgenda', v));
+          S.agendaMots = v.mots; S.agendaDu = v.du; S.agendaAu = v.au;
+          // On vide les anciens résultats : en cas d'erreur (période trop longue…), ils ne restent pas affichés
+          if ($('#agenda-res')) $('#agenda-res').innerHTML = '<p class="muted">Recherche en cours…</p>';
+          try { afficherResultatsAgenda(await api('chercherAgenda', v)); } catch (e) { if ($('#agenda-res')) $('#agenda-res').innerHTML = ''; throw e; }
         });
       };
       if (S.agendaMots) f.requestSubmit();
