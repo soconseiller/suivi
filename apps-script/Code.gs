@@ -25,7 +25,7 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
-const VERSION_PROGRAMME = '2026-12-01 n°22';
+const VERSION_PROGRAMME = '2026-12-01 n°23';
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -41,6 +41,8 @@ const SCHEMA = {
     'tempsValeur', 'tempsUnite', 'tempsPrevu', 'tempsPlanifie', 'tempsPasse', 'tempsMaj',
     // Heures déclarées par les techniciens (« Ma journée ») : total, et détail par personne (JSON)
     'tempsDeclare', 'techsDeclares',
+    // Nature du rendez-vous de l'agenda : '' (devis), 'facture' (rappel de facture), 'sav' (intervention SAV)
+    'nature',
     // Reprise Kraaft : identifiant de la conversation Kraaft d'origine
     'kraaft'],
   // statut : demandee (liste envoyée par un technicien) → commandee (fournisseur et livraison saisis)
@@ -98,6 +100,9 @@ const REGLAGES_DEFAUT = {
   // Modules de l'appli : « non » = la partie est coupée (menus, écrans, boutons et mails), les données restent
   mod_materiel: 'oui', mod_pv: 'oui', mod_discussion: 'oui', mod_documents: 'oui', mod_presences: 'oui', mod_conges: 'oui',
   motsCles: 'devis',
+  // Rendez-vous « facture » et « SAV » : ils arrivent dans « À facturer » (mots entiers, séparés par une virgule)
+  motsFacture: 'facture,factures,facturation',
+  motsSav: 'sav',
   // Point de départ des trajets (zones à vol d'oiseau)
   departNom: 'Centre d\'Heugas',
   departAdresse: 'Mairie, 40180 Heugas',
@@ -314,7 +319,7 @@ function installer() {
 }
 
 /** Version de la structure du Google Sheets. À augmenter quand on ajoute des colonnes ou des mails. */
-const STRUCT_V = '11';
+const STRUCT_V = '12';
 
 /**
  * Met à jour le Google Sheets d'une installation existante (nouvelles colonnes, nouveaux mails),
@@ -594,6 +599,7 @@ function router_(action, d, user) {
     demandeFactureInter: function () { return demandeFactureInter_(d, user); },
     chantierTermine: function () { return chantierTermine_(d, user); },
     factureFaite: function () { return factureFaite_(d, user); },
+    sansFacture: function () { adminSeul_(user); return sansFacture_(d, user); },
     etapePrecedente: function () { return etapePrecedente_(d, user); },
     creerDossier: function () { return creerDossier_(d, user); },
     supprimerDossier: function () { return supprimerDossier_(d, user); },
@@ -1228,12 +1234,22 @@ function chantierTermine_(d, user) {
   envoyerMaintenant_('a_facturer', varsDossier_(trouver_('Dossiers', 'id', d.id)), d.id, 'a_facturer|' + d.id);
 }
 
+/** SAV sous garantie : pas de facture, le dossier est classé */
+function sansFacture_(d, user) {
+  const f = trouver_('Factures', 'id', d.factureId);
+  if (!f) throw erreur_('Facture introuvable.');
+  const today = jour_(new Date());
+  update_('Factures', 'id', f.id, { faite: 'sans', dateFaite: today, commentaire: (f.commentaire ? f.commentaire + ' · ' : '') + 'Sans facture' + (d.motif ? ' : ' + d.motif : '') });
+  majDossier_(f.dossierId, { etape: 'facture', factureFaite: 'sans', dateCloture: today });
+  log_(f.dossierId, user, 'SAV sans facture', d.motif || 'Sous garantie');
+}
+
 function factureFaite_(d, user) {
   const f = trouver_('Factures', 'id', d.factureId);
   if (!f) throw erreur_('Facture introuvable.');
   const today = jour_(new Date());
   update_('Factures', 'id', f.id, { faite: 'oui', dateFaite: today });
-  if (f.type === 'finale') {
+  if (f.type === 'finale' || f.type === 'sav') {
     majDossier_(f.dossierId, { etape: 'facture', factureFaite: 'oui', dateCloture: today });
     log_(f.dossierId, user, 'Facture finale faite', 'Dossier clos');
   } else {
@@ -1711,9 +1727,48 @@ function normaliser_(s) {
 }
 
 /** Lit l'agenda et crée un dossier pour chaque nouveau rendez-vous « devis ». Renvoie le nombre de dossiers créés. */
+/** Mots d'un réglage (« a, b, c ») → liste normalisée */
+function motsReglage_(texte) {
+  return String(texte || '').split(',').map(normaliser_).map(function (s) { return s.trim(); }).filter(Boolean);
+}
+/** Le mot est-il présent comme mot entier ? (« sav » ne doit pas trouver « savon ») */
+function contientMot_(texte, mot) {
+  const m = mot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('(^|[^a-z0-9])' + m + '([^a-z0-9]|$)').test(texte);
+}
+/**
+ * Nature d'un rendez-vous d'après ses mots : 'sav', 'facture', 'devis' ou '' (rien à reprendre).
+ * Les mots « facture » et « SAV » passent avant ceux des devis.
+ */
+function natureRdv_(texte, reg) {
+  if (motsReglage_(reg.motsSav).some(function (m) { return contientMot_(texte, m); })) return 'sav';
+  if (motsReglage_(reg.motsFacture).some(function (m) { return contientMot_(texte, m); })) return 'facture';
+  if (motsDevis_(reg).some(function (m) { return texte.indexOf(m) >= 0; })) return 'devis';
+  return '';
+}
+/** Mots des devis, sans ceux des factures et du SAV (au cas où ils ont été ajoutés aux deux) */
+function motsDevis_(reg) {
+  const autres = motsReglage_(reg.motsSav).concat(motsReglage_(reg.motsFacture));
+  return motsReglage_(reg.motsCles || 'devis').filter(function (m) { return autres.indexOf(m) < 0; });
+}
+
+/**
+ * Rendez-vous « facture » ou « SAV » : le dossier part directement dans « À facturer ».
+ * Facture : rappel de facture à faire. SAV : facture à faire, ou « sans facture » (garantie) au choix.
+ */
+function versAFacturer_(id, nature, titre, dateRdv) {
+  majDossier_(id, { nature: nature, etape: 'termine', dateFinChantier: dateRdv || jour_(new Date()) });
+  if (all_('Factures').some(function (f) { return f.dossierId === id && f.faite !== 'oui' && f.faite !== 'sans'; })) return;
+  insert_('Factures', {
+    id: nouvelId_('F'), dossierId: id, type: nature === 'sav' ? 'sav' : 'finale', pourcentage: '',
+    commentaire: (nature === 'sav' ? 'SAV' : 'Facture') + ' repéré dans l\'agenda : ' + titre,
+    dateDemande: dateRdv || jour_(new Date()), demandePar: 'Agenda', faite: 'non', dateFaite: '', demo: 'non'
+  });
+}
+
 function scannerAgenda_() {
   const reg = lireReglages_();
-  const mots = String(reg.motsCles || 'devis').split(',').map(normaliser_).map(function (s) { return s.trim(); }).filter(Boolean);
+  const mots = motsDevis_(reg).concat(motsReglage_(reg.motsFacture), motsReglage_(reg.motsSav));
   const now = new Date();
   const debut = ajouterJours_(jour_(now), -Number(reg.joursAgendaPasse || 60));
   const fin = ajouterJours_(jour_(now), Number(reg.joursAgendaFutur || 60));
@@ -1726,12 +1781,21 @@ function scannerAgenda_() {
     if (titre.indexOf('🔨') === 0 || titre.indexOf('🌴') === 0) return;
     try { if (ev.getTag('suiviAffaires')) return; } catch (e) { /* pas de marque */ }
     const texte = normaliser_(titre + ' ' + (ev.getDescription() || ''));
-    if (!mots.some(function (m) { return texte.indexOf(m) >= 0; })) return;
+    if (!natureRdv_(texte, reg)) return;
     const key = ev.getId() + '|' + ev.getStartTime().toISOString();
     if (connus[key]) return;
     connus[key] = true;
     creerDossierEvenement_(ev, key, mots, { nom: 'Agenda' });
     n++;
+  });
+  // Rendez-vous « facture » ou « SAV » déjà arrivés dans « Devis à faire » : on les range dans « À facturer »
+  all_('Dossiers').forEach(function (d) {
+    if (d.etape !== 'devis_a_faire' || d.nature || d.numDevis) return;
+    const nat = natureRdv_(normaliser_((d.titreRdv || '') + ' ' + (d.descriptionRdv || '')), reg);
+    if (nat === 'facture' || nat === 'sav') {
+      versAFacturer_(d.id, nat, d.titreRdv || d.client, d.dateRdv);
+      log_(d.id, { nom: 'Agenda' }, nat === 'sav' ? 'SAV : rangé dans « À facturer »' : 'Facture : rangée dans « À facturer »', '');
+    }
   });
   return n;
 }
@@ -1749,6 +1813,9 @@ function creerDossierEvenement_(ev, key, mots, qui) {
     avancement: '0', demo: 'non', creeLe: horodatage_(now), majLe: horodatage_(now), source: 'agenda'
   });
   log_(id, qui, 'Rendez-vous repéré', titre);
+  // Rendez-vous « facture » ou « SAV » : directement dans « À facturer »
+  const nat = natureRdv_(normaliser_(titre + ' ' + (ev.getDescription() || '')), lireReglages_());
+  if (nat === 'facture' || nat === 'sav') versAFacturer_(id, nat, titre, jour_(ev.getStartTime()));
   if (ev.getLocation()) {
     try { localiserParAdresse_(id, ev.getLocation()); } catch (e) { Logger.log('Localisation : ' + e); }
   }
@@ -2689,7 +2756,7 @@ function envoyerRecap_(m, today) {
     sections.push('<h3 style="font-size:15px;margin:20px 0 6px;color:#222468">Demandes d\'absence à valider (' + congesAttente.length + ')</h3><ul style="margin:0;padding-left:18px">' +
       congesAttente.map(function (c) { return '<li>' + echapper_(nomUtilisateur_(c.email)) + ' – ' + echapper_(c.motif) + ' ' + echapper_(libellePeriodeConge_(c)) + '</li>'; }).join('') + '</ul>');
   }
-  const fac = all_('Factures').filter(function (f) { return f.faite !== 'oui' && parId[f.dossierId]; });
+  const fac = all_('Factures').filter(function (f) { return f.faite !== 'oui' && f.faite !== 'sans' && parId[f.dossierId]; });
   bloc('Factures à faire', fac.map(function (f) {
     return ligne(parId[f.dossierId], f.type === 'finale' ? 'facture finale' : 'facture intermédiaire ' + f.pourcentage + ' %');
   }));

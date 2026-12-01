@@ -78,7 +78,7 @@
   };
   const prenom = (email) => String(nomUser(email) || '').split(' ')[0];
   // À changer en même temps que VERSION_PROGRAMME dans Code.gs
-  const VERSION_ECRANS = '2026-12-01 n°22';
+  const VERSION_ECRANS = '2026-12-01 n°23';
   const moi = () => S.data.user.email;
   /** Commande réellement passée (pas une simple demande de matériel d'un technicien) */
   const passee = (c) => c.statut !== 'demandee';
@@ -267,6 +267,7 @@
   }
 
   function pillEtape(d) {
+    if (d.etape === 'facture' && d.factureFaite === 'sans') return '<span class="pill grey">SAV sans facture</span>';
     const cls = { devis_a_faire: 'amber', termine: 'amber', facture: 'green', refuse: 'red', ignore: 'grey' }[d.etape] || '';
     return '<span class="pill ' + cls + '">' + esc(ETAPES()[d.etape] || d.etape) + '</span>';
   }
@@ -427,7 +428,7 @@
       aPlanifier: dOuverts.filter((d) => ['commande', 'materiel'].indexOf(d.etape) >= 0 && !d.dateDebut).length,
       enCours: ds.filter((d) => d.etape === 'en_cours' && (Number(d.avancement) || 0) < 100).length,
       planifies: dOuverts.filter((d) => ['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)).length,
-      factures: fs.filter((f) => f.faite !== 'oui' && parId(f.dossierId)).length,
+      factures: fs.filter((f) => f.faite !== 'oui' && f.faite !== 'sans' && parId(f.dossierId)).length,
       jourNonDeclare: mod('presences') && !(S.data.pointages || []).some((p) => p.email === moi() && p.date === today()) ? 1 : 0
     };
   }
@@ -593,7 +594,7 @@
       retards.push({ d: parId(c2.dossierId), txt: 'Matériel demandé par ' + (c2.demandePar || 'un technicien'), date: c2.dateDemande, quand: 'demandé ' + fr(c2.dateDemande) }));
     if (mod('materiel')) S.data.commandes.filter((c2) => ouvert(parId(c2.dossierId)) && (enRetard.reception(c2) || c2.receptionStatut === 'non_conforme')).forEach((c2) =>
       retards.push({ d: parId(c2.dossierId), txt: (c2.receptionStatut === 'non_conforme' ? 'Réception non conforme (' : 'Réception à valider (') + c2.fournisseur + ')', date: c2.dateLivraison, quand: 'attendu ' + fr(c2.dateLivraison) }));
-    S.data.factures.filter((f) => f.faite !== 'oui' && parId(f.dossierId)).forEach((f) =>
+    S.data.factures.filter((f) => f.faite !== 'oui' && f.faite !== 'sans' && parId(f.dossierId)).forEach((f) =>
       retards.push({ d: parId(f.dossierId), txt: f.type === 'finale' ? 'Facture finale à faire' : 'Facture intermédiaire ' + f.pourcentage + ' %', date: f.dateDemande, quand: 'demandée ' + fr(f.dateDemande) }));
     retards.sort((a, b) => (a.date < b.date ? -1 : 1));
 
@@ -793,20 +794,24 @@
   }
 
   function vueFacturer() {
-    const fs = S.data.factures.filter((f) => f.faite !== 'oui' && parId(f.dossierId)).sort((a, b) => (a.dateDemande < b.dateDemande ? -1 : 1));
-    return '<div class="page-head"><div><h1>À facturer</h1><p>Factures intermédiaires demandées et chantiers terminés.</p></div></div>' +
+    const fs = S.data.factures.filter((f) => f.faite !== 'oui' && f.faite !== 'sans' && parId(f.dossierId)).sort((a, b) => (a.dateDemande < b.dateDemande ? -1 : 1));
+    return '<div class="page-head"><div><h1>À facturer</h1><p>Factures intermédiaires demandées, chantiers terminés, et rendez-vous « facture » ou « SAV » de l\'agenda.</p></div></div>' +
       (fs.length ? '<div class="list">' + fs.map((f) => {
         const d = parId(f.dossierId);
         return ligne(d, {
           titre: nomChantier(d),
-          meta: [f.type === 'finale' ? '<span class="pill amber">Facture finale</span>' : '<span class="pill">Intermédiaire ' + esc(f.pourcentage) + ' %</span>',
+          meta: [f.type === 'sav' ? '<span class="pill red">SAV</span>' : d.nature === 'facture' ? '<span class="pill amber">Facture (agenda)</span>'
+              : f.type === 'finale' ? '<span class="pill amber">Facture finale</span>' : '<span class="pill">Intermédiaire ' + esc(f.pourcentage) + ' %</span>',
+            d.dateRdv && d.nature ? 'Rendez-vous du ' + fr(d.dateRdv) + (d.heureRdv ? ' à ' + esc(d.heureRdv) : '') : '',
             esc(nomClient(d)), 'Demandée le ' + fr(f.dateDemande) + ' par ' + esc(f.demandePar), d.numCommande ? 'Commande ' + esc(d.numCommande) : '',
-            f.type === 'finale' && mod('pv') ? pillPV(d) : '',
-            f.type === 'finale' && mod('pv') ? (S.data.documents || []).filter((x) => x.dossierId === d.id && x.type === 'pv')
+            f.type === 'finale' && mod('pv') && !d.nature ? pillPV(d) : '',
+            f.type === 'finale' && mod('pv') && !d.nature ? (S.data.documents || []).filter((x) => x.dossierId === d.id && x.type === 'pv')
               .map((x, i) => '<a href="' + lienDrive(x.fichier) + '" target="_blank" rel="noopener">Voir le PV' + (i ? ' (' + (i + 1) + ')' : '') + '</a>').join(' · ') : ''],
           note: f.type === 'finale' && mod('pv') && d.pvStatut === 'avec_reserves' && d.pvReserves ? 'Réserves : ' + d.pvReserves : f.commentaire,
           actions: '<button class="btn green" data-act="factureFaite" data-id="' + f.id + '">Facture faite</button>' +
-            (f.type === 'finale' ? btnRetour(d) : '<button class="btn ghost" data-act="modifFacture" data-id="' + f.id + '">Modifier</button>')
+            (f.type === 'sav' ? '<button class="btn" data-act="sansFacture" data-id="' + f.id + '">Sans facture (garantie)</button>' : '') +
+            (d.nature ? '<a class="btn ghost" href="#/dossier/' + d.id + '">Ouvrir</a>'
+              : f.type === 'finale' ? btnRetour(d) : '<button class="btn ghost" data-act="modifFacture" data-id="' + f.id + '">Modifier</button>')
         });
       }).join('') + '</div>' : vide('Aucune facture à faire.'));
   }
@@ -886,7 +891,7 @@
       case 'materiel': actions = '<button class="btn primary" data-act="planifier" data-id="' + d.id + '">Planifier le chantier</button>' + (mod('materiel') ? '<button class="btn" data-act="commande" data-id="' + d.id + '">Autre commande</button>' : ''); break;
       case 'planifie': case 'en_cours': actions = '<a class="btn primary" href="#/terrain/' + d.id + '">Infos chantier</a>' + (mod('materiel') ? '<button class="btn" data-act="commande" data-id="' + d.id + '">Autre commande</button>' : ''); break;
       case 'termine': {
-        const ff = factures.find((f) => f.type === 'finale' && f.faite !== 'oui');
+        const ff = factures.find((f) => (f.type === 'finale' || f.type === 'sav') && f.faite !== 'oui' && f.faite !== 'sans');
         if (ff) actions = '<button class="btn green" data-act="factureFaite" data-id="' + ff.id + '">Facture finale faite</button>';
         break;
       }
@@ -2118,8 +2123,10 @@
       '<label class="field"><span>Adresse contact</span><input type="email" name="emailContact" value="' + esc(r.emailContact) + '"><small>Reçoit les mails quand aucune adresse n\'est précisée.</small></label></div>' +
       '<label class="field"><span>Adresse qui reçoit les réponses</span><input type="email" name="emailReponses" value="' + esc(r.emailReponses || '') + '" placeholder="Ex. : sarl.elechabitat@gmail.com">' +
       '<small>Quand quelqu\'un répond à un mail de l\'appli, sa réponse arrive à cette adresse. Vide : elle arrive sur le compte Google qui fait tourner le programme.</small></label>' +
-      '<label class="field"><span>Mots-clés à repérer dans l\'agenda</span><input type="text" name="motsCles" value="' + esc(r.motsCles) + '">' +
-      '<small>Séparés par une virgule : un rendez-vous qui contient l\'un d\'eux devient un dossier. Cherchés dans le titre et les notes, sans tenir compte des majuscules ni des accents.</small></label>' +
+      '<div class="row3"><label class="field"><span>Mots-clés « devis »</span><input type="text" name="motsCles" value="' + esc(r.motsCles) + '"><small>Vont dans « Devis à faire ».</small></label>' +
+      '<label class="field"><span>Mots-clés « facture »</span><input type="text" name="motsFacture" value="' + esc(r.motsFacture === undefined ? 'facture,factures,facturation' : r.motsFacture) + '"><small>Vont dans « À facturer », comme rappel de facture.</small></label>' +
+      '<label class="field"><span>Mots-clés « SAV »</span><input type="text" name="motsSav" value="' + esc(r.motsSav === undefined ? 'sav' : r.motsSav) + '"><small>Vont dans « À facturer » : facture faite, ou sans facture (garantie).</small></label></div>' +
+      '<p class="muted small" style="margin:-6px 0 14px">Séparés par une virgule : un rendez-vous qui contient l\'un d\'eux devient un dossier. Cherchés dans le titre et les notes, sans tenir compte des majuscules ni des accents. Les mots « facture » et « SAV » sont cherchés comme mots entiers et passent avant ceux des devis.</p>' +
       '<label class="field"><span>Motifs de refus proposés</span><input type="text" name="motifsRefus" value="' + esc(r.motifsRefus) + '"><small>Séparés par une virgule.</small></label>' +
       '<div class="row3"><label class="field"><span>Lecture automatique de l\'agenda</span><select name="agendaActif">' + opt('oui', r.agendaActif, 'Oui, toutes les heures') + opt('non', r.agendaActif, 'Non') + '</select></label>' +
       '<label class="field"><span>Regarder en arrière (jours)</span><input type="number" min="1" name="joursAgendaPasse" value="' + esc(r.joursAgendaPasse) + '"></label>' +
@@ -3210,6 +3217,13 @@
     modifCommande: (el) => FORMS.modifCommande(el.dataset.id),
     planifier: (el) => FORMS.planifier(el.dataset.id),
     modifier: (el) => FORMS.modifier(el.dataset.id),
+    sansFacture: (el) => fenetre({
+      titre: 'SAV sans facture',
+      sousTitre: 'Intervention sous garantie (ou gratuite) : le dossier est classé sans facture.',
+      corps: champ('Raison (facultatif)', '<input type="text" name="motif" placeholder="Ex. : sous garantie">'),
+      bouton: 'Classer sans facture',
+      valider: (v) => agir('sansFacture', { factureId: el.dataset.id, motif: v.motif }, 'SAV classé sans facture')
+    }),
     factureFaite: (el) => FORMS.confirmer('Facture faite ?', 'Confirmez que la facture a bien été faite.', 'Oui, facture faite',
       async () => {
         await agir('factureFaite', { factureId: el.dataset.id }, 'Facture enregistrée');
