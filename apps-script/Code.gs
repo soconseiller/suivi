@@ -25,7 +25,7 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
-const VERSION_PROGRAMME = '2026-12-01 n°24';
+const VERSION_PROGRAMME = '2026-12-01 n°25';
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -1784,21 +1784,31 @@ function scannerAgenda_() {
   const fin = ajouterJours_(jour_(now), Number(reg.joursAgendaFutur || 60));
   const events = agenda_().getEvents(debut, fin);
   const connus = clesFusionnees_();
-  all_('Dossiers').forEach(function (d) { if (d.eventKey) connus[d.eventKey] = true; });
+  const parCle = {};
+  all_('Dossiers').forEach(function (d) { if (d.eventKey) { connus[d.eventKey] = true; parCle[d.eventKey] = d; } });
   let n = 0;
   events.forEach(function (ev) {
     const titre = ev.getTitle() || '';
     if (titre.indexOf('🔨') === 0 || titre.indexOf('🌴') === 0) return;
     try { if (ev.getTag('suiviAffaires')) return; } catch (e) { /* pas de marque */ }
+    const key = ev.getId() + '|' + ev.getStartTime().toISOString();
+    // Dossier encore dans « Devis à faire » : on reprend le titre et les notes du rendez-vous s'ils ont changé dans l'agenda
+    const connu = parCle[key];
+    if (connu && connu.etape === 'devis_a_faire' && !connu.numDevis) {
+      const desc = String(ev.getDescription() || '').slice(0, 2000);
+      if (connu.titreRdv !== titre || connu.descriptionRdv !== desc) {
+        update_('Dossiers', 'id', connu.id, { titreRdv: titre, descriptionRdv: desc, lieu: ev.getLocation() || connu.lieu, majLe: horodatage_(now) });
+      }
+    }
     const texte = normaliser_(titre + ' ' + (ev.getDescription() || ''));
     if (!natureRdv_(texte, reg)) return;
-    const key = ev.getId() + '|' + ev.getStartTime().toISOString();
     if (connus[key]) return;
     connus[key] = true;
     creerDossierEvenement_(ev, key, mots, { nom: 'Agenda' });
     n++;
   });
   // Rendez-vous « facture » ou « SAV » déjà arrivés dans « Devis à faire » : on les range dans « À facturer »
+  CACHE_ = {};
   all_('Dossiers').forEach(function (d) {
     if (d.etape !== 'devis_a_faire' || d.nature || d.numDevis) return;
     const nat = natureRdv_(normaliser_((d.titreRdv || '') + ' ' + (d.descriptionRdv || '')), reg);
