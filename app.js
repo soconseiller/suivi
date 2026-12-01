@@ -1344,8 +1344,10 @@
   }
   function vueTableauTech() {
     const t = today();
-    const enCours = S.data.dossiers.filter((d) => ouvert(d) && (['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)));
-    const termines = S.data.dossiers.filter((d) => d.etape === 'termine');
+    // Comme sur l'écran « Chantiers » : un chantier à 100 % compte comme terminé
+    const fini = (d) => d.etape === 'termine' || (Number(d.avancement) || 0) >= 100;
+    const enCours = S.data.dossiers.filter((d) => ouvert(d) && !fini(d) && (['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)));
+    const termines = S.data.dossiers.filter((d) => ouvert(d) && fini(d) && (d.etape === 'termine' || ['planifie', 'en_cours', 'commande', 'materiel'].indexOf(d.etape) >= 0));
     const aLui = (d) => (d.techniciens || '').split(',').indexOf(moi()) >= 0;
     const auJour = (d) => interventionsDe(d.id).some((x) => joursPeriode(x).some((j) => j.date === t));
     const tri = (a, b) => (auJour(b) - auJour(a)) || (aLui(b) - aLui(a)) || ((a.dateDebut || 'z') < (b.dateDebut || 'z') ? -1 : 1);
@@ -1356,11 +1358,11 @@
     const carte = (d) => {
       const techs = (d.techniciens || '').split(',').filter(Boolean);
       const texte = sansAccent([nomChantier(d), nomClient(d), d.lieu, d.numCommande, d.numDevis, techs.map(nomUser).join(' ')].join(' '));
-      const filtres = [aLui(d) ? 'miens' : '', auJour(d) ? 'jour' : '', (S.data.nonLus || {})[d.id] ? 'messages' : '', d.etape === 'termine' ? 'termines' : 'encours'].join(' ');
-      return '<a class="terrain-card" href="#/terrain/' + d.id + '" data-texte="' + esc(texte) + '" data-filtres="' + filtres + '"' + attrsFiltre(d, d.etape === 'termine') + '>' +
+      const filtres = [aLui(d) ? 'miens' : '', auJour(d) ? 'jour' : '', (S.data.nonLus || {})[d.id] ? 'messages' : '', fini(d) ? 'termines' : 'encours'].join(' ');
+      return '<a class="terrain-card" href="#/terrain/' + d.id + '" data-texte="' + esc(texte) + '" data-filtres="' + filtres + '"' + attrsFiltre(d, fini(d)) + '>' +
         '<div class="t">' + esc(nomChantier(d)) + (auJour(d) ? ' <span class="pill orange">Aujourd\'hui</span>' : '') + '</div>' +
         '<div class="when">' + esc(nomClient(d)) + (d.lieu ? ' · ' + esc(d.lieu) : '') + '</div>' +
-        '<div class="when">' + (d.etape === 'termine' ? 'Terminé ' + fr(d.dateFinChantier) : (datesChantier(d) || 'date à définir')) +
+        '<div class="when">' + (d.etape === 'termine' ? 'Terminé ' + fr(d.dateFinChantier) : fini(d) ? 'À 100 %' : (datesChantier(d) || 'date à définir')) +
         (techs.length ? ' · ' + techs.map((e) => esc(prenom(e))).join(', ') : '') + '</div>' +
         '<div style="margin:-4px 0 10px">' + pillMessages(d.id) + ' ' + pillZone(d.zone, d.distanceKm) + '</div>' +
         '<div class="progress-line"><div class="progress"><span style="width:' + (Number(d.avancement) || 0) + '%"></span></div><strong>' + (Number(d.avancement) || 0) + ' %</strong></div></a>';
