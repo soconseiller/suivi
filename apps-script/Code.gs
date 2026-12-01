@@ -25,7 +25,7 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
-const VERSION_PROGRAMME = '2026-11-30 n°21';
+const VERSION_PROGRAMME = '2026-12-01 n°22';
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -57,7 +57,8 @@ const SCHEMA = {
   Interventions: ['id', 'dossierId', 'date', 'creneau', 'travaux', 'eventId', 'demo', 'creeLe', 'dateFin', 'creneauFin', 'techniciens'],
   Historique: ['date', 'dossierId', 'qui', 'action', 'note'],
   // docs : dossiers de documents visibles par ce technicien (vide = réglage par défaut, « aucun » = rien)
-  Utilisateurs: ['email', 'nom', 'role', 'actif', 'telephone', 'sms', 'docs', 'limiter', 'horaires', 'derogation'],
+  // chantiers : « oui » pour un administrateur qui travaille aussi sur les chantiers (il déclare ses heures dans Ma journée)
+  Utilisateurs: ['email', 'nom', 'role', 'actif', 'telephone', 'sms', 'docs', 'limiter', 'horaires', 'derogation', 'chantiers'],
   // Présence du jour et lieux d'intervention (lieux : liste JSON), un enregistrement par technicien et par jour
   Pointages: ['id', 'date', 'email', 'statut', 'motif', 'lieux', 'distanceKm', 'zone', 'commentaire', 'saisiPar', 'majLe', 'demo'],
   // statut : demande | accepte | refuse
@@ -313,7 +314,7 @@ function installer() {
 }
 
 /** Version de la structure du Google Sheets. À augmenter quand on ajoute des colonnes ou des mails. */
-const STRUCT_V = '10';
+const STRUCT_V = '11';
 
 /**
  * Met à jour le Google Sheets d'une installation existante (nouvelles colonnes, nouveaux mails),
@@ -2354,7 +2355,8 @@ function enregistrerUtilisateurs_(users) {
   const rows = valides.map(function (u) {
     return [String(u.email).toLowerCase().trim(), u.nom || '', u.role === 'admin' ? 'admin' : 'technicien', u.actif === 'non' ? 'non' : 'oui',
       String(u.telephone || '').trim(), u.sms === 'oui' ? 'oui' : 'non', accesAvant[String(u.email).toLowerCase().trim()] || '',
-      (avant[String(u.email).toLowerCase().trim()] || {}).limiter || '', (avant[String(u.email).toLowerCase().trim()] || {}).horaires || '', (avant[String(u.email).toLowerCase().trim()] || {}).derogation || ''];
+      (avant[String(u.email).toLowerCase().trim()] || {}).limiter || '', (avant[String(u.email).toLowerCase().trim()] || {}).horaires || '', (avant[String(u.email).toLowerCase().trim()] || {}).derogation || '',
+      u.role === 'admin' && u.chantiers === 'oui' ? 'oui' : ''];
   });
   if (rows.length) sh.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
   CACHE_ = {};

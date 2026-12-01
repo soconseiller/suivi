@@ -78,7 +78,7 @@
   };
   const prenom = (email) => String(nomUser(email) || '').split(' ')[0];
   // À changer en même temps que VERSION_PROGRAMME dans Code.gs
-  const VERSION_ECRANS = '2026-11-30 n°21';
+  const VERSION_ECRANS = '2026-12-01 n°22';
   const moi = () => S.data.user.email;
   /** Commande réellement passée (pas une simple demande de matériel d'un technicien) */
   const passee = (c) => c.statut !== 'demandee';
@@ -463,6 +463,7 @@
       lien('#/archives', 'Archives') +
       '<div class="nav-sep"></div>' +
       lien('#/terrain', 'Chantiers (vue terrain)', totalNonLus(), true) +
+      (mod('presences') && ((S.data.users || []).find((x) => x.email === S.data.user.email) || {}).chantiers === 'oui' ? lien('#/journee', 'Ma journée', c.jourNonDeclare ? '!' : '', true) : '') +
       (mod('presences') ? lien('#/equipe', 'Équipe et présences') : '') +
       (mod('conges') ? lien('#/conges', 'Congés et absences', c.conges, c.conges) : '') +
       (mod('presences') ? lien('#/trajets', 'Trajets (PDF)') : '') +
@@ -2188,7 +2189,7 @@
       blocHoraires() +
       '<div class="card"><h2>Utilisateurs</h2><p class="muted small" style="margin-top:0">Seules ces adresses Google peuvent se connecter. ' +
       '<strong>Administrateur</strong> : accès à tout. <strong>Technicien</strong> : les chantiers (sans pouvoir en créer), la discussion, le matériel, et ses propres présences, trajets et absences.</p>' +
-      '<div style="overflow-x:auto"><table class="users"><thead><tr><th>Adresse Gmail</th><th>Nom</th><th>Rôle</th><th>Téléphone</th><th>SMS</th><th title="Appareils qui reçoivent les notifications">🔔</th><th>Actif</th><th></th></tr></thead><tbody id="users-body">' + users + '</tbody></table></div>' +
+      '<div style="overflow-x:auto"><table class="users"><thead><tr><th>Adresse Gmail</th><th>Nom</th><th>Rôle</th><th>Téléphone</th><th>SMS</th><th title="Appareils qui reçoivent les notifications">🔔</th><th title="Pour un administrateur qui travaille aussi sur les chantiers : il déclare ses heures dans « Ma journée »">Aussi sur les chantiers</th><th>Actif</th><th></th></tr></thead><tbody id="users-body">' + users + '</tbody></table></div>' +
       '<div class="actions" style="margin-top:12px"><button class="btn" data-act="addUser">+ Ajouter une personne</button><button class="btn primary" data-act="saveUsers">Enregistrer les utilisateurs</button></div></div>' +
 
       blocSuppression() +
@@ -2479,6 +2480,7 @@
       '<td><input type="tel" name="telephone" value="' + esc(u.telephone || '') + '" placeholder="06 …" style="min-width:120px"></td>' +
       '<td><input type="checkbox" name="sms"' + (u.sms === 'oui' ? ' checked' : '') + ' aria-label="Recevoir les SMS"></td>' +
       '<td class="small" title="Appareils qui reçoivent les notifications">' + (u.nbAppareils ? '<span class="pill green">' + u.nbAppareils + '</span>' : '<span class="muted">—</span>') + '</td>' +
+      '<td><input type="checkbox" name="chantiers"' + (u.chantiers === 'oui' ? ' checked' : '') + ' aria-label="Travaille aussi sur les chantiers" title="Pour un administrateur : il déclare ses heures dans « Ma journée »"></td>' +
       '<td><input type="checkbox" name="actif"' + (u.actif !== 'non' ? ' checked' : '') + ' aria-label="Actif"></td>' +
       '<td><button class="btn ghost" data-act="delUser" aria-label="Retirer">✕</button></td></tr>';
   }
@@ -3335,7 +3337,8 @@
         role: tr.querySelector('[name=role]').value,
         telephone: tr.querySelector('[name=telephone]').value.trim(),
         sms: tr.querySelector('[name=sms]').checked ? 'oui' : 'non',
-        actif: tr.querySelector('[name=actif]').checked ? 'oui' : 'non'
+        actif: tr.querySelector('[name=actif]').checked ? 'oui' : 'non',
+        chantiers: tr.querySelector('[name=chantiers]') && tr.querySelector('[name=chantiers]').checked ? 'oui' : 'non'
       })).filter((u) => u.email);
       await agir('enregistrerUtilisateurs', { users }, 'Utilisateurs enregistrés');
       await afficher();
