@@ -1507,8 +1507,12 @@
     const p = pointageDe(email, date);
     const cg = congeDuJour(email, date);
     const prevus = chantiersPrevus(email, date);
-    const chantiers = S.data.dossiers.filter((d) => ouvert(d) && (['planifie', 'en_cours', 'termine'].indexOf(d.etape) >= 0 || d.dateDebut))
+    // Chantiers proposés : ni terminés ni à 100 % (sauf s'ils sont déjà choisis dans la journée enregistrée)
+    const dejaChoisis = p && p.statut === 'present' ? lieuxDe(p).map((l) => l.dossierId).filter(Boolean) : [];
+    const chantiers = S.data.dossiers.filter((d) => dejaChoisis.indexOf(d.id) >= 0 ||
+      (ouvert(d) && d.etape !== 'termine' && (Number(d.avancement) || 0) < 100 && (['planifie', 'en_cours'].indexOf(d.etape) >= 0 || d.dateDebut)))
       .sort((a, b) => (nomChantier(a) < nomChantier(b) ? -1 : 1));
+    const texteDe = (d) => sansAccent([nomChantier(d), nomClient(d), d.lieu, d.chantier, d.numDevis, d.numCommande].join(' '));
     // En tête : les chantiers inscrits dans l'agenda ce jour-là (les siens d'abord), puis ses autres chantiers, puis le reste
     const auJour = (d) => interventionsDe(d.id).some((x) => joursPeriode(x).some((j) => j.date === date));
     const aLui = (d) => (d.techniciens || '').split(',').indexOf(email) >= 0;
@@ -1518,14 +1522,23 @@
     let lieux = p && p.statut === 'present' ? lieuxDe(p) : prevus.map((d) => ({ dossierId: d.id }));
     if (!lieux.length) lieux = [{ dossierId: '' }];
     const opt = (d, sel) => '<option value="' + d.id + '"' + (sel === d.id ? ' selected' : '') + '>' + esc(nomChantier(d)) + (d.lieu ? ' – ' + esc(d.lieu) : '') + '</option>';
-    const groupe = (lib, liste, sel) => liste.length ? '<optgroup label="' + esc(lib) + '">' + liste.map((d) => opt(d, sel)).join('') + '</optgroup>' : '';
-    const optionsChantier = (sel) => '<option value="">Choisir un chantier…</option>' +
-      groupe('Dans l\'agenda le ' + fr(date), groupeAgenda, sel) +
-      groupe(estAdmin() && email !== moi() ? 'Ses autres chantiers' : 'Mes autres chantiers', groupeMiens, sel) +
-      groupe('Autres chantiers', groupeAutres, sel) +
-      '<option value="__autre">Autre lieu (dépôt, fournisseur…)</option>';
+    // Avec une recherche, seuls les chantiers qui contiennent tous les mots restent (le chantier déjà choisi reste toujours)
+    const groupe = (lib, liste, sel, mots) => {
+      const l = liste.filter((d) => d.id === sel || (mots || []).every((m) => texteDe(d).indexOf(m) >= 0));
+      return l.length ? '<optgroup label="' + esc(lib) + '">' + l.map((d) => opt(d, sel)).join('') + '</optgroup>' : '';
+    };
+    const optionsChantier = (sel, mots) => {
+      const corps = groupe('Dans l\'agenda le ' + fr(date), groupeAgenda, sel, mots) +
+        groupe(estAdmin() && email !== moi() ? 'Ses autres chantiers' : 'Mes autres chantiers', groupeMiens, sel, mots) +
+        groupe('Autres chantiers', groupeAutres, sel, mots);
+      return '<option value="">' + (mots && mots.length ? (corps ? 'Choisir parmi les chantiers trouvés…' : 'Aucun chantier trouvé') : 'Choisir un chantier…') + '</option>' + corps +
+        '<option value="__autre"' + (sel === '__autre' ? ' selected' : '') + '>Autre lieu (dépôt, fournisseur…)</option>';
+    };
+    S.optionsJournee = optionsChantier;
     const ligneLieu = (l) => '<div class="lieu-ligne" data-lieu' + (l.lat && !l.dossierId ? ' data-lat="' + esc(l.lat) + '" data-lng="' + esc(l.lng) + '"' : '') + '>' +
-      '<div><select name="lieu_chantier" aria-label="Chantier">' + optionsChantier(l.dossierId || (l.libelle ? '__autre' : '')) + '</select>' +
+      '<div><div class="loupe loupe-petite"><svg class="loupe-ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
+      '<input type="search" name="lieu_q" placeholder="Rechercher : client, commune, n° de devis…" aria-label="Rechercher un chantier" autocomplete="off"></div>' +
+      '<select name="lieu_chantier" aria-label="Chantier">' + optionsChantier(l.dossierId || (l.libelle ? '__autre' : '')) + '</select>' +
       '<input type="text" name="lieu_adresse" placeholder="Adresse ou commune du lieu" value="' + esc(!l.dossierId ? (l.libelle || '') : '') + '" style="margin-top:6px"' + (l.dossierId || !l.libelle ? ' hidden' : '') + '>' +
       '<div class="lieu-temps"><select name="lieu_temps" aria-label="Temps passé">' +
       [['journee', 'Toute la journée'], ['matin', 'Le matin'], ['apres_midi', 'L\'après-midi'], ['heures', 'Nombre d\'heures…']]
@@ -1595,6 +1608,21 @@
       adr.hidden = ev.target.value !== '__autre';
       if (!adr.hidden) adr.focus();
       delete l.dataset.lat; delete l.dataset.lng;
+    };
+    // Loupe de chaque ligne : la liste des chantiers est refaite (les options masquées ne marchent pas sur iPhone)
+    zone.oninput = (ev) => {
+      if (ev.target.name !== 'lieu_q' || !S.optionsJournee) return;
+      const l = ev.target.closest('[data-lieu]');
+      const sel = l.querySelector('[name=lieu_chantier]');
+      const mots = motsDe(ev.target.value);
+      const avant = sel.value;
+      sel.innerHTML = S.optionsJournee(avant && avant !== '__autre' ? avant : '', mots);
+      const trouves = Array.from(sel.options).filter((o) => o.value && o.value !== '__autre');
+      // Un seul chantier trouvé : il est choisi directement
+      if (mots.length && trouves.length === 1 && !avant) {
+        sel.value = trouves[0].value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      } else if (avant === '__autre') sel.value = '__autre';
     };
     zone.onclick = (ev) => {
       const b = ev.target.closest('[data-retirer-lieu]');

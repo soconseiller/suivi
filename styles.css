@@ -451,3 +451,8 @@ ol.etapes .num { flex: 0 0 24px; height: 24px; border-radius: 50%; background: v
 .filtres > .actions { padding-bottom: 14px; }
 .filtres-grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 12px; }
 .filtre[hidden] { display: none !important; }
+
+/* Ma journée : loupe au-dessus de la liste des chantiers */
+.loupe-petite { margin: 0 0 6px; }
+.loupe-petite .loupe-ico { top: 11px; left: 12px; }
+.loupe-petite input { min-height: 40px; padding: 9px 12px 9px 38px; font-size: 15px; box-shadow: none; }
