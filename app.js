@@ -638,7 +638,7 @@
 
     // Taux de signature
     const taux = (debut) => {
-      const envoyes = ds.filter((d) => d.dateDevis && d.dateDevis >= debut && d.etape !== 'ignore');
+      const envoyes = ds.filter((d) => d.dateDevis && d.dateDevis >= debut && d.etape !== 'ignore' && d.source !== 'tranche');
       const valides = envoyes.filter((d) => ['devis_a_faire', 'devis_envoye', 'refuse', 'ignore'].indexOf(d.etape) < 0);
       return { n: envoyes.length, v: valides.length, pct: envoyes.length ? Math.round((100 * valides.length) / envoyes.length) : null };
     };
@@ -959,6 +959,7 @@
           : '<button class="link" data-act="modifier" data-id="' + d.id + '">à indiquer</button>'],
         ['Chantier', esc(d.chantier)]
       ]) : '<p class="muted">Devis pas encore validé.</p>') + '</div>' +
+      blocTranches(d) +
       (mod('materiel') ? '<div class="card"><h2>Matériel</h2>' + blocMateriel(d, commandes, true) + '</div>' : '') +
       '</div>' +
       '<div>' +
@@ -1067,6 +1068,23 @@
   }
 
   /** Adresse, distance depuis le point de départ, zone, liens carte et GPS */
+  /** Chantier par tranches : la tranche en cours et les autres tranches du même devis */
+  function blocTranches(d) {
+    if (!d.groupeId) return '';
+    const soeurs = ((S.data && S.data.dossiers) || []).filter((x) => x.groupeId === d.groupeId)
+      .sort((a, b) => Number(a.trancheNum || 0) - Number(b.trancheNum || 0));
+    if (soeurs.length < 2) return '';
+    const total = soeurs.reduce((t, x) => t + (Number(x.trancheMontant) || 0), 0);
+    const lignes = soeurs.map((x) => '<li' + (x.id === d.id ? ' style="font-weight:700"' : '') + '>' +
+      (x.id === d.id ? esc(x.trancheNom || 'Tranche ' + x.trancheNum) : '<a href="#/dossier/' + esc(x.id) + '">' + esc(x.trancheNom || 'Tranche ' + x.trancheNum) + '</a>') +
+      (x.trancheDesc ? ' <span class="muted small">· ' + esc(x.trancheDesc) + '</span>' : '') +
+      (x.trancheMontant ? ' <span class="muted small">· ' + euros(Number(x.trancheMontant)) + '</span>' : '') +
+      (x.trancheDate ? ' <span class="muted small">· prévue le ' + fr(x.trancheDate) + '</span>' : '') +
+      ' <span class="pill">' + esc(ETAPES()[x.etape] || x.etape) + '</span></li>').join('');
+    return '<div class="card"><h2>Tranches du devis ' + esc(d.numDevis || '') + '</h2><ul class="clean" style="margin:0;padding:0;list-style:none;display:grid;gap:8px">' + lignes + '</ul>' +
+      (total ? '<p class="muted small" style="margin-bottom:0">Total des tranches : ' + euros(total) + '</p>' : '') + '</div>';
+  }
+
   function blocLocalisation(d) {
     const pos = d.lat && d.lng ? d.lat + ',' + d.lng : '';
     const carte = pos ? 'https://www.google.com/maps/search/?api=1&query=' + pos : (d.lieu ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(d.lieu) : '');
@@ -3151,9 +3169,41 @@
           '<div data-pane="refuse" hidden>' + champ('Motif du refus', '<select name="motif">' + motifs.map((m) => '<option>' + esc(m) + '</option>').join('') + '</select>') +
           champ('Commentaire', '<textarea name="commentaire" rows="3"></textarea>') + '</div>' +
           '<div data-pane="valide" hidden>' + champ('Numéro de commande', input('numCommande', ''), 'Celui de votre logiciel de devis. Vous pourrez le saisir plus tard.') +
-          champTemps('', 'jour') +
+          '<div data-sans-tranche>' + champTemps('', 'jour') + '</div>' +
+          '<label class="check" style="margin:10px 0"><input type="checkbox" name="parTranches"> <span>Ce chantier se fait en plusieurs tranches</span></label>' +
+          '<div data-tranches hidden>' +
+          '<p class="muted small" style="margin-top:0">Chaque tranche aura sa propre fiche et suivra tout le circuit : commande du matériel, planification, chantier, facturation.</p>' +
+          '<div class="art-lignes" data-tr-liste></div>' +
+          '<button type="button" class="link" data-tr-ajout>+ Ajouter une tranche</button>' +
+          '<p class="muted small" data-tr-total></p></div>' +
           '<p class="muted small">Un mail « Nouvelle commande » sera envoyé.</p></div>',
         apres: (form) => {
+          const liste = form.querySelector('[data-tr-liste]');
+          const majTotal = () => {
+            const mts = Array.from(liste.querySelectorAll('.tr-montant')).map((i) => Number(String(i.value).replace(',', '.'))).filter((n) => isFinite(n) && n > 0);
+            form.querySelector('[data-tr-total]').textContent = mts.length ? 'Total des tranches : ' + euros(mts.reduce((a, b) => a + b, 0)) : '';
+          };
+          const ligne = () => {
+            const n = liste.children.length + 1;
+            const li = document.createElement('div');
+            li.className = 'art-ligne tr-ligne';
+            li.style.display = 'block';
+            li.style.marginBottom = '12px';
+            li.innerHTML = '<div class="row2">' + champ('Nom de la tranche', '<input class="tr-nom" value="Tranche ' + n + '">') +
+              champ('Montant (€ HT)', '<input class="tr-montant" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Facultatif">') + '</div>' +
+              '<div class="row2">' + champ('Date prévue', '<input class="tr-date" type="date">') +
+              champ('Travaux de cette tranche', '<input class="tr-desc" placeholder="Ex. : étage, façade nord…">') + '</div>' +
+              '<button type="button" class="link tr-retirer">Retirer cette tranche</button>';
+            li.querySelector('.tr-retirer').onclick = () => { li.remove(); majTotal(); };
+            li.querySelector('.tr-montant').oninput = majTotal;
+            liste.appendChild(li);
+          };
+          ligne(); ligne();
+          form.querySelector('[data-tr-ajout]').onclick = ligne;
+          form.querySelector('[name=parTranches]').onchange = (e) => {
+            form.querySelector('[data-tranches]').hidden = !e.target.checked;
+            form.querySelector('[data-sans-tranche]').hidden = e.target.checked;
+          };
           const maj = () => {
             const t = form.querySelector('input[name=type]:checked').value;
             form.querySelectorAll('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== t; });
@@ -3162,10 +3212,18 @@
           form.querySelectorAll('input[name=type]').forEach((r) => { r.onchange = maj; });
           maj();
         },
-        valider: (v) => {
+        valider: (v, form) => {
           if (v.type === 'report' && !v.date) throw new Error('Choisissez la date de la prochaine relance.');
-          const msg = { report: 'Relance reportée au ' + fr(v.date), refuse: 'Devis classé en refus', valide: 'Devis validé, commande créée' }[v.type];
-          return agir('reponseClient', Object.assign({ id }, v), msg);
+          let tranches = [];
+          if (v.type === 'valide' && form.querySelector('[name=parTranches]').checked) {
+            tranches = Array.from(form.querySelectorAll('.tr-ligne')).map((li) => ({
+              nom: li.querySelector('.tr-nom').value.trim(), montant: li.querySelector('.tr-montant').value,
+              date: li.querySelector('.tr-date').value, desc: li.querySelector('.tr-desc').value.trim()
+            })).filter((t) => t.nom);
+            if (tranches.length < 2) throw new Error('Indiquez au moins 2 tranches, ou décochez la case.');
+          }
+          const msg = { report: 'Relance reportée au ' + fr(v.date), refuse: 'Devis classé en refus', valide: tranches.length ? 'Devis validé : ' + tranches.length + ' tranches créées' : 'Devis validé, commande créée' }[v.type];
+          return agir('reponseClient', Object.assign({ id }, v, { tranches }), msg);
         }
       });
     },

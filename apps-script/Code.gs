@@ -47,7 +47,9 @@ const SCHEMA = {
     // (toujours ajouter les nouvelles colonnes à la fin : les en-têtes sont réécrits à chaque mise à jour)
     'nature',
     // Reste à faire validé par l'administrateur ; nom du client qui a signé le PV dans l'appli
-    'rafValide', 'rafValideLe', 'rafValidePar', 'pvClient'],
+    'rafValide', 'rafValideLe', 'rafValidePar', 'pvClient',
+    // Gros chantiers réalisés par tranches : groupeId = dossier du devis d'origine ; une ligne par tranche
+    'groupeId', 'trancheNum', 'trancheNom', 'trancheMontant', 'trancheDesc', 'trancheDate'],
   // statut : demandee (liste envoyée par un technicien) → commandee (fournisseur et livraison saisis)
   // Travaux supplémentaires demandés depuis le chantier (statut : demande → accepte | refuse) ; photos : liste JSON d'identifiants Drive
   TravauxSupp: ['id', 'dossierId', 'description', 'estimation', 'statut', 'demandePar', 'demandeEmail', 'dateDemande',
@@ -813,6 +815,8 @@ function boot_(user) {
   const appareils = all_('Appareils');
   const dossiers = all_('Dossiers');
   const visibles = admin ? dossiers : dossiers.filter(estChantier_);
+  // Montant d'une tranche : réservé à l'administrateur
+  if (!admin) visibles.forEach(function (x) { x.trancheMontant = ''; });
   const ids = {};
   visibles.forEach(function (d) { ids[d.id] = true; });
   const pourMoi = function (x) { return admin || x.email === user.email; };
@@ -868,6 +872,7 @@ function detailDossier_(id, user) {
   const admin = estAdmin_(user);
   if (!admin && !estChantier_(dossier)) throw erreur_('Ce dossier n\'est pas encore un chantier.');
   try { Object.assign(dossier, majTemps_(id)); } catch (e) { Logger.log('Temps : ' + e); }
+  if (!admin) dossier.trancheMontant = '';
   const vuAvant = marquerLu_(user.email, id);
   return {
     vuAvant: vuAvant,
@@ -949,6 +954,46 @@ function devisFait_(d, user) {
   if (dos.eventKey) cocherAgenda_(dos.eventKey);
 }
 
+/** Tranches saisies à la validation du devis : [{nom, montant, desc, date}] (2 à 12, sinon aucune) */
+function tranchesSaisies_(liste) {
+  const l = (Array.isArray(liste) ? liste : []).filter(function (t) { return t && String(t.nom || '').trim(); });
+  if (!l.length) return [];
+  if (l.length < 2) throw erreur_('Pour un chantier par tranches, indiquez au moins 2 tranches (ou décochez la case).');
+  if (l.length > 12) throw erreur_('12 tranches au maximum.');
+  return l.map(function (t) {
+    const m = String(t.montant === undefined || t.montant === null ? '' : t.montant).replace(/\s/g, '').replace(',', '.');
+    if (m !== '' && !isFinite(Number(m))) throw erreur_('Montant de tranche invalide : ' + t.nom);
+    return { nom: String(t.nom).trim().slice(0, 80), montant: m === '' ? '' : String(Math.round(Number(m) * 100) / 100),
+      desc: String(t.desc || '').trim().slice(0, 500), date: String(t.date || '').slice(0, 10) };
+  });
+}
+
+/** Champs propres à une tranche (le nom du chantier reprend le client et le nom de la tranche) */
+function champsTranche_(dos, t, num, groupeId) {
+  return { groupeId: groupeId, trancheNum: String(num), trancheNom: t.nom, trancheMontant: t.montant, trancheDesc: t.desc, trancheDate: t.date,
+    chantier: (dos.client ? dos.client + ' – ' : '') + t.nom };
+}
+
+/** Crée le dossier d'une tranche (même client, même devis, même lieu) : il commence à « Matériel à commander » et suit tout le circuit */
+function creerTranche_(origine, t, num, total, user) {
+  const now = new Date();
+  let id = nouvelId_('D');
+  while (trouver_('Dossiers', 'id', id)) id = nouvelId_('D');
+  const dos = {
+    id: id, eventKey: '', dateRdv: origine.dateRdv, heureRdv: origine.heureRdv, titreRdv: origine.titreRdv, lieu: origine.lieu,
+    descriptionRdv: origine.descriptionRdv, client: origine.client, etape: 'commande',
+    numDevis: origine.numDevis, dateDevis: origine.dateDevis, commentaireDevis: origine.commentaireDevis,
+    numCommande: origine.numCommande, dateValidation: origine.dateValidation,
+    lat: origine.lat, lng: origine.lng, distanceKm: origine.distanceKm, zone: origine.zone,
+    avancement: '0', demo: origine.demo || 'non', source: 'tranche', creeLe: horodatage_(now), majLe: horodatage_(now)
+  };
+  const ct = champsTranche_(origine, t, num, origine.id);
+  Object.keys(ct).forEach(function (k) { dos[k] = ct[k]; });
+  insert_('Dossiers', dos);
+  log_(id, user, 'Tranche créée à la validation du devis', t.nom + ' (tranche ' + num + ' sur ' + total + ')' + (t.montant ? ' – ' + t.montant + ' €' : ''));
+  return id;
+}
+
 function reponseClient_(d, user) {
   const dos = dossierOuErreur_(d.id);
   const today = jour_(new Date());
@@ -963,12 +1008,24 @@ function reponseClient_(d, user) {
     log_(d.id, user, 'Devis refusé', (d.motif || '') + (d.commentaire ? ' – ' + d.commentaire : ''));
   } else if (d.type === 'valide') {
     const patch = { etape: 'commande', numCommande: d.numCommande || '', dateValidation: today };
-    const t = tempsPrevuDe_(d.tempsValeur, d.tempsUnite);
+    // Gros chantier par tranches : chaque tranche devient un dossier qui suit tout le circuit
+    const tranches = tranchesSaisies_(d.tranches);
+    const t = tranches.length ? {} : tempsPrevuDe_(d.tempsValeur, d.tempsUnite);
     Object.keys(t).forEach(function (k) { patch[k] = t[k]; });
+    if (tranches.length) {
+      const dosOrigine = dossierOuErreur_(d.id);
+      const ct = champsTranche_(dosOrigine, tranches[0], 1, d.id);
+      Object.keys(ct).forEach(function (k) { patch[k] = ct[k]; });
+    }
     majDossier_(d.id, patch);
     log_(d.id, user, 'Devis validé', (d.numCommande ? 'Commande n° ' + d.numCommande : 'Numéro de commande à saisir') +
+      (tranches.length ? ' – ' + tranches.length + ' tranches' : '') +
       (t.tempsPrevu ? ' – temps prévu : ' + libelleTemps_(Number(t.tempsPrevu)) : ''));
-    envoyerMaintenant_('nouvelle_commande', varsDossier_(trouver_('Dossiers', 'id', d.id)), d.id);
+    const ids = [d.id];
+    for (let i = 1; i < tranches.length; i++) ids.push(creerTranche_(trouver_('Dossiers', 'id', d.id), tranches[i], i + 1, tranches.length, user));
+    ids.forEach(function (idT) {
+      envoyerMaintenant_('nouvelle_commande', varsDossier_(trouver_('Dossiers', 'id', idT)), idT);
+    });
   } else {
     throw erreur_('Réponse inconnue.');
   }
