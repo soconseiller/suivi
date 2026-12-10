@@ -602,7 +602,8 @@ function router_(action, d, user) {
     dossier: function () { return detailDossier_(d.id, user); },
     trajetsPdf: function () { return trajetsPdf_(d, user); },
     chercherAgenda: function () { adminSeul_(user); return chercherAgenda_(d); },
-    savLien: function () { adminSeul_(user); return { url: savLienClient_(d.dossierId || '') }; }
+    savLien: function () { adminSeul_(user); return { url: savLienClient_(d.dossierId || '') }; },
+    assistant: function () { return assistant_(d, user); }
   };
   const coupe = moduleCoupe_('actions', action);
   if (coupe) throw erreur_('La partie « ' + MODULES[coupe].nom + ' » est désactivée dans les réglages.');
@@ -613,6 +614,7 @@ function router_(action, d, user) {
     synchroAgenda: function () { return { changements: synchroAgenda_() }; },
     dossierDepuisAgenda: function () { return dossierDepuisAgenda_(d, user); },
     modifierDossier: function () { return modifierDossier_(d, user); },
+    assistantAppliquer: function () { return assistantAppliquer_(d, user); },
     ignorer: function () { return changerEtape_(d.id, 'ignore', user, 'Rendez-vous ignoré'); },
     devisFait: function () { return devisFait_(d, user); },
     reponseClient: function () { return reponseClient_(d, user); },
@@ -770,6 +772,7 @@ function boot_(user) {
   regPublics.smsCleOk = reg.smsCle ? 'oui' : 'non';
   const compteFcm = compteFirebase_();
   regPublics.firebaseOk = compteFcm ? 'oui' : 'non';
+  regPublics.assistantOk = PropertiesService.getScriptProperties().getProperty('CLAUDE_CLE') ? 'oui' : 'non';
   regPublics.kraaftOk = PropertiesService.getScriptProperties().getProperty('KRAAFT_CLE') ? 'oui' : 'non';
   regPublics.firebaseProjet = compteFcm ? compteFcm.project_id : '';
   const appareils = all_('Appareils');
@@ -1421,6 +1424,201 @@ function planifier_(d, user) {
   if (!dosMaj.lat && dosMaj.lieu) {
     try { localiserParAdresse_(d.id, dosMaj.lieu); } catch (e) { Logger.log('Localisation : ' + e); }
   }
+}
+
+/* ==================================================================
+ * ASSISTANT (Claude) : réservé aux administrateurs
+ * Il lit les données, répond, rédige des documents. Toute modification est PROPOSÉE
+ * à l'administrateur, qui valide d'un clic (assistantAppliquer_). La clé se met dans
+ * Paramètres du projet > Propriétés du script : CLAUDE_CLE.
+ * ================================================================== */
+
+const ASSISTANT_MODELE = 'claude-sonnet-5-5';
+const ASSISTANT_LIMITE_JOUR = 150;      // échanges par jour, tous administrateurs confondus (garde-fou de coût)
+const ASSISTANT_ETAPES_OK = ['commande', 'materiel', 'planifie', 'en_cours', 'facture'];
+
+const ASSISTANT_OUTILS = [
+  { name: 'situation', description: "Point de situation : nombre de dossiers par étape, devis à relancer, SAV à traiter, chantiers en cours avec leur avancement.",
+    input_schema: { type: 'object', properties: {} } },
+  { name: 'chercher_dossiers', description: "Cherche des dossiers (devis, commandes, chantiers) par mot (client, chantier, lieu, numéro de devis ou de commande) et/ou par étape. Renvoie au plus 25 dossiers avec leur identifiant.",
+    input_schema: { type: 'object', properties: {
+      texte: { type: 'string', description: 'Mot à chercher (facultatif)' },
+      etape: { type: 'string', enum: Object.keys(ETAPES), description: "Étape du dossier (facultatif)" } } } },
+  { name: 'lire_dossier', description: "Détail d'un dossier : coordonnées, dates, avancement, derniers messages, dernier historique, SAV liés.",
+    input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+  { name: 'lister_sav', description: "Liste des demandes SAV (avec heures passées).",
+    input_schema: { type: 'object', properties: { statut: { type: 'string', enum: ['a_traiter', 'planifie', 'fait', 'refuse'] } } } },
+  { name: 'proposer_avancement', description: "PROPOSE de mettre à jour le pourcentage d'avancement d'un chantier. Rien n'est modifié tant que l'administrateur n'a pas validé.",
+    input_schema: { type: 'object', properties: { dossierId: { type: 'string' }, pct: { type: 'integer', minimum: 0, maximum: 100 } }, required: ['dossierId', 'pct'] } },
+  { name: 'proposer_etape', description: "PROPOSE de faire passer un dossier à l'étape : commande, materiel, planifie, en_cours ou facture. Validation par l'administrateur obligatoire.",
+    input_schema: { type: 'object', properties: { dossierId: { type: 'string' }, etape: { type: 'string', enum: ASSISTANT_ETAPES_OK }, note: { type: 'string' } }, required: ['dossierId', 'etape'] } },
+  { name: 'proposer_note', description: "PROPOSE d'enregistrer un texte (compte rendu de chantier ou de rendez-vous) dans les messages du dossier. Validation obligatoire.",
+    input_schema: { type: 'object', properties: { dossierId: { type: 'string' }, texte: { type: 'string' } }, required: ['dossierId', 'texte'] } },
+  { name: 'proposer_sav', description: "PROPOSE de créer une demande SAV. Indiquer le dossier si on le connaît, sinon le nom du client. Validation obligatoire.",
+    input_schema: { type: 'object', properties: {
+      dossierId: { type: 'string' }, clientNom: { type: 'string' }, description: { type: 'string' },
+      urgence: { type: 'string', enum: ['bloquant', 'genant', 'cosmetique'] } }, required: ['description'] } }
+];
+
+function assistantSysteme_() {
+  const r = lireReglages_();
+  return "Tu es l'assistant de l'administrateur de " + (r.entreprise || 'l\'entreprise') + ", une menuiserie. Nous sommes le " + jour_(new Date()) + ".\n" +
+    "Tu aides à suivre les devis, commandes, chantiers et SAV de l'appli, et tu rédiges des documents.\n" +
+    "Règles :\n" +
+    "- Réponds en français simple, court, sans jargon ni mise en forme lourde (pas de tableaux, pas de titres) : ta réponse peut être lue à voix haute.\n" +
+    "- Appuie-toi uniquement sur les outils pour les faits (clients, dates, montants, avancements). N'invente rien ; si tu ne sais pas, dis-le.\n" +
+    "- Pour modifier quelque chose, utilise un outil proposer_* : l'administrateur validera. Ne dis jamais que c'est fait avant sa validation.\n" +
+    "- Si plusieurs dossiers peuvent correspondre à ce qui est dit, demande lequel avant de proposer une modification.\n" +
+    "- Mails et courriers : rédige le texte complet (objet puis corps), vouvoiement, ton aimable et direct, signé « " + (r.entreprise || 'L\'équipe') + " ». Tu n'envoies rien toi-même.\n" +
+    "- Compte rendu : factuel, daté, avec ce qui a été fait, ce qui reste, les points à surveiller.\n" +
+    "- Les étapes d'un dossier, dans l'ordre : " + Object.keys(ETAPES).map(function (k) { return k + ' = ' + ETAPES[k]; }).join(' ; ') + '.';
+}
+
+function assistantExecuter_(nom, a) {
+  const aujourd = jour_(new Date());
+  const court = function (x) { return { id: x.id, client: x.client || '', chantier: x.chantier || '', lieu: x.lieu || '', etape: ETAPES[x.etape] || x.etape,
+    avancement: x.avancement || '0', numDevis: x.numDevis || '', numCommande: x.numCommande || '', prochaineRelance: x.prochaineRelance || '',
+    dateDebut: x.dateDebut || '', dateFin: x.dateFin || '', techniciens: x.techniciens || '' }; };
+  const reels = function () { return all_('Dossiers').filter(function (x) { return x.demo !== 'oui'; }); };
+  if (nom === 'situation') {
+    const dos = reels(), par = {};
+    dos.forEach(function (x) { par[ETAPES[x.etape] || x.etape] = (par[ETAPES[x.etape] || x.etape] || 0) + 1; });
+    return {
+      parEtape: par,
+      devisARelancer: dos.filter(function (x) { return x.etape === 'devis_envoye' && x.prochaineRelance && x.prochaineRelance <= aujourd; }).map(court).slice(0, 15),
+      chantiersEnCours: dos.filter(function (x) { return x.etape === 'en_cours'; }).map(court),
+      savATraiter: all_('Sav').filter(function (s) { return s.statut === 'a_traiter'; }).length
+    };
+  }
+  if (nom === 'chercher_dossiers') {
+    const t = String(a.texte || '').toLowerCase().trim();
+    return reels().filter(function (x) {
+      if (a.etape && x.etape !== a.etape) return false;
+      if (!t) return true;
+      return [x.client, x.chantier, x.lieu, x.numDevis, x.numCommande, x.titreRdv].join(' ').toLowerCase().indexOf(t) >= 0;
+    }).slice(0, 25).map(court);
+  }
+  if (nom === 'lire_dossier') {
+    const x = trouver_('Dossiers', 'id', String(a.id || ''));
+    if (!x) return { erreur: 'Dossier introuvable.' };
+    const msgs = all_('Commentaires').filter(function (m) { return m.dossierId === x.id; }).slice(-8)
+      .map(function (m) { return { date: m.date, auteur: m.auteur, texte: String(m.texte || '').slice(0, 400) }; });
+    const hist = all_('Historique').filter(function (h) { return h.dossierId === x.id; }).slice(-8)
+      .map(function (h) { return h.date + ' ' + h.qui + ' : ' + h.action + (h.note ? ' (' + h.note + ')' : ''); });
+    const savs = all_('Sav').filter(function (s) { return s.dossierId === x.id; })
+      .map(function (s) { return { id: s.id, statut: s.statut, urgence: s.urgence, description: String(s.description || '').slice(0, 200) }; });
+    const o = court(x);
+    o.dateDevis = x.dateDevis || ''; o.dateValidation = x.dateValidation || ''; o.dateFinChantier = x.dateFinChantier || '';
+    o.commentaireDevis = x.commentaireDevis || ''; o.tempsPrevu = x.tempsPrevu || ''; o.tempsPasse = x.tempsPasse || '';
+    return { dossier: o, derniersMessages: msgs, historique: hist, sav: savs };
+  }
+  if (nom === 'lister_sav') {
+    return all_('Sav').filter(function (s) { return !a.statut || s.statut === a.statut; }).slice(-30).map(function (s) {
+      const d = s.dossierId && trouver_('Dossiers', 'id', s.dossierId);
+      const h = all_('SavLignes').filter(function (l) { return l.savId === s.id && l.genre === 'temps'; })
+        .reduce(function (t, l) { return t + (Number(l.heures) || 0); }, 0);
+      return { id: s.id, chantier: d ? (d.chantier || d.client) : (s.clientNom || ''), statut: s.statut, urgence: s.urgence, cree: s.creeLe,
+        description: String(s.description || '').slice(0, 200), heures: h };
+    });
+  }
+  return { erreur: 'Outil inconnu.' };
+}
+
+/** Transforme une demande de l'IA en proposition lisible (rien n'est modifié ici) */
+function assistantProposition_(nom, a) {
+  const nomDossier = function (id) { const x = id && trouver_('Dossiers', 'id', String(id)); return x ? (x.chantier || x.client || 'dossier') + (x.client && x.chantier ? ' (' + x.client + ')' : '') : ''; };
+  if (nom === 'proposer_avancement') {
+    const n = nomDossier(a.dossierId); if (!n) return { erreur: 'Dossier introuvable : cherche-le d\'abord avec chercher_dossiers.' };
+    const pct = Math.max(0, Math.min(100, Math.round(Number(a.pct) || 0)));
+    return { type: 'avancement', args: { dossierId: String(a.dossierId), pct: pct }, resume: 'Passer l\'avancement de ' + n + ' à ' + pct + ' %.' };
+  }
+  if (nom === 'proposer_etape') {
+    const n = nomDossier(a.dossierId); if (!n) return { erreur: 'Dossier introuvable.' };
+    if (ASSISTANT_ETAPES_OK.indexOf(a.etape) < 0) return { erreur: 'Étape non autorisée.' };
+    return { type: 'etape', args: { dossierId: String(a.dossierId), etape: a.etape, note: String(a.note || '').slice(0, 200) }, resume: 'Passer ' + n + ' à l\'étape « ' + ETAPES[a.etape] + ' ».' };
+  }
+  if (nom === 'proposer_note') {
+    const n = nomDossier(a.dossierId); if (!n) return { erreur: 'Dossier introuvable.' };
+    const t = String(a.texte || '').trim(); if (!t) return { erreur: 'Texte vide.' };
+    return { type: 'note', args: { dossierId: String(a.dossierId), texte: t.slice(0, 4000) }, resume: 'Enregistrer ce compte rendu dans les messages de ' + n + '.', apercu: t.slice(0, 600) };
+  }
+  if (nom === 'proposer_sav') {
+    const n = nomDossier(a.dossierId);
+    if (!n && !String(a.clientNom || '').trim()) return { erreur: 'Il faut un dossier ou un nom de client.' };
+    const urg = ['bloquant', 'genant', 'cosmetique'].indexOf(a.urgence) >= 0 ? a.urgence : 'genant';
+    return { type: 'sav', args: { dossierId: n ? String(a.dossierId) : '', clientNom: n ? '' : String(a.clientNom).trim(), description: String(a.description || '').trim().slice(0, 3000), urgence: urg },
+      resume: 'Créer un SAV (' + urg + ') pour ' + (n || a.clientNom) + '.', apercu: String(a.description || '').slice(0, 400) };
+  }
+  return { erreur: 'Outil inconnu.' };
+}
+
+/** Une conversation : messages = [{role:'user'|'assistant', content:'texte'}] */
+function assistant_(d, user) {
+  adminSeul_(user);
+  const cle = PropertiesService.getScriptProperties().getProperty('CLAUDE_CLE');
+  if (!cle) throw erreur_("L'assistant n'est pas encore activé : la clé Claude n'a pas été ajoutée (voir Réglages).");
+  const msgs = (d.messages || []).slice(-24).map(function (m) {
+    return { role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 6000) };
+  }).filter(function (m) { return m.content; });
+  if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw erreur_('Message vide.');
+  while (msgs[0].role !== 'user') msgs.shift();
+
+  // Garde-fou : nombre d'échanges par jour
+  const props = PropertiesService.getScriptProperties(), auj = jour_(new Date());
+  const cpt = String(props.getProperty('ASSISTANT_JOUR') || '').split('|');
+  const n = cpt[0] === auj ? Number(cpt[1]) || 0 : 0;
+  if (n >= ASSISTANT_LIMITE_JOUR) throw erreur_("Limite de " + ASSISTANT_LIMITE_JOUR + " échanges par jour atteinte. Elle repart demain.");
+  props.setProperty('ASSISTANT_JOUR', auj + '|' + (n + 1));
+
+  const propositions = [];
+  let texte = '';
+  for (let tour = 0; tour < 7; tour++) {
+    const rep = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { 'x-api-key': cle, 'anthropic-version': '2023-06-01' },
+      payload: JSON.stringify({ model: ASSISTANT_MODELE, max_tokens: 1800, system: assistantSysteme_(), tools: ASSISTANT_OUTILS, messages: msgs })
+    });
+    const code = rep.getResponseCode();
+    let out; try { out = JSON.parse(rep.getContentText()); } catch (e) { out = {}; }
+    if (code !== 200) {
+      Logger.log('Assistant : HTTP ' + code + ' ' + rep.getContentText().slice(0, 300));
+      throw erreur_(code === 401 ? "La clé Claude est refusée : vérifiez-la dans les propriétés du script." :
+        code === 429 ? "L'assistant est très sollicité, réessayez dans une minute." :
+        code === 400 && /credit|balance/i.test(rep.getContentText()) ? "Le crédit du compte Claude est épuisé : rechargez-le sur la console Anthropic." :
+        "L'assistant n'a pas pu répondre (code " + code + ").");
+    }
+    const blocs = out.content || [];
+    texte = blocs.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('\n').trim();
+    const appels = blocs.filter(function (b) { return b.type === 'tool_use'; });
+    if (out.stop_reason !== 'tool_use' || !appels.length) break;
+    msgs.push({ role: 'assistant', content: blocs });
+    msgs.push({ role: 'user', content: appels.map(function (b) {
+      let res;
+      try {
+        if (b.name.indexOf('proposer_') === 0) {
+          const p = assistantProposition_(b.name, b.input || {});
+          if (p.erreur) res = { erreur: p.erreur };
+          else { p.id = 'P' + (propositions.length + 1); propositions.push(p); res = { ok: true, note: "Proposition enregistrée : l'administrateur doit la valider. Ne dis pas que c'est fait." }; }
+        } else res = assistantExecuter_(b.name, b.input || {});
+      } catch (e) { res = { erreur: String(e.message || e) }; }
+      return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(res).slice(0, 12000) };
+    }) });
+  }
+  return { texte: texte || (propositions.length ? 'Voici ce que je propose :' : 'Je n\'ai pas de réponse.'), propositions: propositions };
+}
+
+/** Exécute une proposition validée d'un clic (mêmes fonctions que le reste de l'appli) */
+function assistantAppliquer_(d, user) {
+  adminSeul_(user);
+  const a = d.args || {};
+  if (d.type === 'avancement') { avancement_({ id: a.dossierId, pct: a.pct }, user); return { ok: true }; }
+  if (d.type === 'etape') {
+    if (ASSISTANT_ETAPES_OK.indexOf(a.etape) < 0) throw erreur_('Étape non autorisée.');
+    changerEtape_(a.dossierId, a.etape, user, 'Assistant' + (a.note ? ' : ' + a.note : '')); return { ok: true };
+  }
+  if (d.type === 'note') { commentaire_({ id: a.dossierId, texte: a.texte }, user); return { ok: true }; }
+  if (d.type === 'sav') { return savCreer_({ dossierId: a.dossierId, clientNom: a.clientNom, description: a.description, urgence: a.urgence }, user); }
+  throw erreur_('Action inconnue.');
 }
 
 function avancement_(d, user) {

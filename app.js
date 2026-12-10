@@ -471,6 +471,7 @@
       (mod('conges') ? lien('#/conges', 'Congés et absences', c.conges, c.conges) : '') +
       (mod('presences') ? lien('#/trajets', 'Trajets (PDF)') : '') +
       lien('#/agenda', 'Chercher dans l\'agenda') +
+      lien('#/assistant', '🎙️ Assistant') +
       lien('#/reglages', 'Réglages') +
       lien('#/notifications', '🔔 Notifications', etatNotif() === 'inactif' || etatNotif() === 'ios_installer' ? '!' : '', true) + pied;
   }
@@ -507,6 +508,7 @@
         case 'agenda': html = estAdmin() ? vueAgenda() : '<div class="empty">Réservé à l\'administrateur.</div>'; break;
         case 'notifications': html = vueNotifications(); break;
         case 'sav': html = parts[1] ? vueSavFiche(parts[1]) : vueSav(); break;
+        case 'assistant': html = estAdmin() ? vueAssistant() : '<div class="empty">Réservé à l\'administrateur.</div>'; break;
         case 'terrain':
           if (parts[1]) { await chargerDossier(parts[1]); html = vueTerrainChantier(); } else html = vueTerrain();
           break;
@@ -2505,6 +2507,117 @@
   /* ================================================================
    * SAV : demandes après chantier (voix ou clavier, photos, heures, matériel)
    * ================================================================ */
+  /* ================================================================
+   * ASSISTANT (Claude) : discussion écrite ou à la voix, réservée aux administrateurs
+   * ================================================================ */
+  const assistantEtat = () => (S.assistant = S.assistant || { msgs: [], attente: false, voix: lire('assist_voix') !== 'non' });
+  const SUGGESTIONS = ['Fais-moi le point', 'Quels devis dois-je relancer ?', 'Où en sont les chantiers en cours ?', 'Quels SAV sont à traiter ?'];
+
+  function lignesMessage(m, i) {
+    const copie = m.role === 'assistant' ? '<button type="button" class="link" data-act="assistantCopier" data-m="' + i + '">copier</button>' : '';
+    const props = (m.props || []).map((p, j) => '<div class="chat-prop ' + p.etat + '"><strong>' + esc(p.resume) + '</strong>' +
+      (p.apercu ? '<p class="muted small" style="white-space:pre-line;margin:6px 0 0">' + esc(p.apercu) + (p.apercu.length >= 400 ? '…' : '') + '</p>' : '') +
+      (p.etat === 'attente'
+        ? '<div class="actions" style="margin-top:8px"><button class="btn small green" data-act="assistantValider" data-m="' + i + '" data-p="' + j + '">Valider</button>' +
+          '<button class="btn small ghost" data-act="assistantRefuser" data-m="' + i + '" data-p="' + j + '">Refuser</button></div>'
+        : '<p class="muted small" style="margin:6px 0 0">' + (p.etat === 'ok' ? '✔ Fait' : '✖ Refusé') + '</p>') + '</div>').join('');
+    return '<div class="chat-msg ' + m.role + '"><div class="chat-bulle">' + esc(m.content) + '</div>' + props + (copie ? '<div class="chat-outils">' + copie + '</div>' : '') + '</div>';
+  }
+
+  function fenetreChat() {
+    const st = assistantEtat();
+    if (!st.msgs.length) return '<p class="muted" style="margin:0 0 10px">Parlez ou écrivez. Je peux faire le point, chercher un dossier, rédiger un mail ou un compte rendu, noter un avancement ou créer un SAV (vous validez toujours avant).</p>' +
+      '<div class="chat-idees">' + SUGGESTIONS.map((s) => '<button type="button" class="btn small" data-act="assistantIdee" data-t="' + esc(s) + '">' + esc(s) + '</button>').join('') + '</div>';
+    return st.msgs.map(lignesMessage).join('') + (st.attente ? '<div class="chat-msg assistant"><div class="chat-bulle muted">Je regarde…</div></div>' : '');
+  }
+
+  function majChat() {
+    const fil = $('#chat-fil');
+    if (!fil) return;
+    fil.innerHTML = fenetreChat();
+    fil.scrollTop = fil.scrollHeight;
+    const b = $('#chat-envoyer'); if (b) b.disabled = assistantEtat().attente;
+  }
+
+  function vueAssistant() {
+    const st = assistantEtat();
+    if (S.data.reglages.assistantOk !== 'oui') {
+      return '<div class="page-head"><div><h1>Assistant</h1><p>Parlez-lui, il lit vos dossiers et prépare le travail.</p></div></div>' +
+        '<div class="card"><h2>Il reste à l\'activer</h2><ol class="mini-steps">' +
+        '<li>Créez un compte sur <strong>console.anthropic.com</strong>, ajoutez quelques euros de crédit (5 € suffisent pour longtemps), puis créez une « clé API ».</li>' +
+        '<li>Ouvrez le projet Google Apps Script de cette appli › <strong>Paramètres du projet</strong> › <strong>Propriétés du script</strong> › ajoutez une propriété nommée <strong>CLAUDE_CLE</strong> avec la clé comme valeur.</li>' +
+        '<li>Revenez ici et rechargez la page.</li></ol>' +
+        '<p class="muted small">Ce que vous écrivez à l\'assistant, ainsi que les informations des dossiers qu\'il consulte (clients, adresses, avancement), sont envoyés à Anthropic (Claude) pour obtenir la réponse. La clé reste dans le programme Google, jamais dans les écrans.</p></div>';
+    }
+    return '<div class="page-head"><div><h1>Assistant</h1><p>Il lit vos dossiers, rédige, et propose : rien ne change sans votre clic.</p></div>' +
+      '<div class="actions"><label class="check"><input type="checkbox" id="chat-voix"' + (st.voix ? ' checked' : '') + '> Lire les réponses à voix haute</label>' +
+      (st.msgs.length ? '<button class="btn small ghost" data-act="assistantNouveau">Nouvelle discussion</button>' : '') + '</div></div>' +
+      '<div class="card chat"><div id="chat-fil" class="chat-fil">' + fenetreChat() + '</div>' +
+      '<div class="chat-saisie"><textarea id="chat-texte" rows="2" placeholder="Écrivez ou touchez le micro…" aria-label="Votre message"></textarea>' +
+      '<div class="chat-boutons"><button type="button" class="btn orange" id="chat-micro" data-act="assistantParler">🎙️ Parler</button>' +
+      '<button type="button" class="btn primary" id="chat-envoyer" data-act="assistantEnvoyer">Envoyer</button></div></div></div>';
+  }
+
+  function dire(texte) {
+    if (!window.speechSynthesis || !assistantEtat().voix) return;
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(String(texte).replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').slice(0, 1500));
+      u.lang = 'fr-FR';
+      speechSynthesis.speak(u);
+    } catch (e) { /* lecture vocale indisponible */ }
+  }
+
+  /** Envoie le message ; la discussion (texte seulement) repart au programme à chaque tour */
+  async function assistantEnvoyer(texte) {
+    const st = assistantEtat();
+    texte = String(texte || '').trim();
+    if (!texte || st.attente) return;
+    st.msgs.push({ role: 'user', content: texte });
+    st.attente = true;
+    const champ = $('#chat-texte'); if (champ) champ.value = '';
+    majChat();
+    try {
+      const historique = st.msgs.map((m) => ({
+        role: m.role,
+        content: m.content + (m.props && m.props.length ? '\n[Propositions : ' + m.props.map((p) => p.resume + ' — ' + (p.etat === 'ok' ? 'VALIDÉE ET FAITE' : p.etat === 'non' ? 'refusée' : 'en attente de validation')).join(' ; ') + ']' : '')
+      }));
+      const r = await api('assistant', { messages: historique });
+      st.msgs.push({ role: 'assistant', content: r.texte, props: (r.propositions || []).map((p) => Object.assign(p, { etat: 'attente' })) });
+      dire(r.texte);
+    } catch (e) {
+      st.msgs.push({ role: 'assistant', content: 'Je n\'ai pas pu répondre : ' + e.message });
+    } finally {
+      st.attente = false;
+      majChat();
+    }
+  }
+
+  function assistantMicro() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const b = $('#chat-micro');
+    if (!SR) { toast('La dictée n\'est pas disponible ici : utilisez le micro du clavier.', true); const t = $('#chat-texte'); if (t) t.focus(); return; }
+    if (S.reco) { try { S.reco.stop(); } catch (e) { /* déjà arrêtée */ } return; }
+    try { speechSynthesis.cancel(); } catch (e) { /* rien à couper */ }
+    const r = new SR();
+    S.reco = r;
+    r.lang = 'fr-FR'; r.interimResults = true; r.continuous = false;
+    let final = '';
+    r.onresult = (e) => {
+      const t = Array.from(e.results).map((x) => x[0].transcript).join(' ');
+      final = t;
+      const c = $('#chat-texte'); if (c) c.value = t;
+    };
+    r.onerror = (e) => { toast(e.error === 'not-allowed' ? 'Micro refusé : autorisez-le dans le navigateur.' : 'Je n\'ai pas bien entendu, réessayez.', true); };
+    r.onend = () => {
+      S.reco = null;
+      const bb = $('#chat-micro'); if (bb) bb.textContent = '🎙️ Parler';
+      if (final.trim()) assistantEnvoyer(final);
+    };
+    r.start();
+    if (b) b.textContent = '⏹ J\'écoute…';
+  }
+
   const SAV_STATUT = { a_traiter: 'À traiter', planifie: 'Planifié', fait: 'Fait', refuse: 'Refusé / hors garantie' };
   const SAV_URGENCE = { bloquant: 'Bloquant', genant: 'Gênant', cosmetique: 'Cosmétique' };
   const SAV_COULEUR = { a_traiter: 'red', planifie: 'amber', fait: 'green', refuse: 'grey' };
@@ -3493,6 +3606,20 @@
     docDevis: (el) => FORMS.docDevis(el.dataset.id),
     deposer: (el) => FORMS.deposer(el.dataset.id),
     renommerDoc: (el) => FORMS.renommerDoc(el.dataset.id),
+    assistantEnvoyer: () => { const c = $('#chat-texte'); assistantEnvoyer(c ? c.value : ''); },
+    assistantParler: () => assistantMicro(),
+    assistantIdee: (el) => assistantEnvoyer(el.dataset.t),
+    assistantNouveau: () => { S.assistant = null; try { speechSynthesis.cancel(); } catch (e) { /* rien */ } afficher(); },
+    assistantCopier: (el) => { const m = assistantEtat().msgs[Number(el.dataset.m)]; if (m) copierLien(m.content, 'Texte copié'); },
+    assistantRefuser: (el) => { const p = assistantEtat().msgs[Number(el.dataset.m)].props[Number(el.dataset.p)]; p.etat = 'non'; majChat(); },
+    assistantValider: (el) => essayer(async () => {
+      const p = assistantEtat().msgs[Number(el.dataset.m)].props[Number(el.dataset.p)];
+      if (p.etat !== 'attente') return;
+      p.etat = 'ok';
+      majChat();
+      try { await agir('assistantAppliquer', { type: p.type, args: p.args }, 'Fait'); dessinerMenu('#/assistant'); }
+      catch (e) { p.etat = 'attente'; majChat(); throw e; }
+    }),
     savNouveau: (el) => formSav(el && el.dataset ? el.dataset.id : ''),
     savFiltre: (el) => { S.savFiltre = el.dataset.f; afficher(); },
     savStatut: (el) => essayer(async () => { await agir('savModifier', { id: el.dataset.id, statut: el.dataset.statut }, 'Statut mis à jour'); await afficher(); }),
@@ -3695,6 +3822,12 @@
   };
 
   function apresAffichage(page) {
+    if (page === 'assistant') {
+      const t = $('#chat-texte'), v = $('#chat-voix'), fil = $('#chat-fil');
+      if (fil) fil.scrollTop = fil.scrollHeight;
+      if (t) t.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); assistantEnvoyer(t.value); } };
+      if (v) v.onchange = () => { assistantEtat().voix = v.checked; stocker('assist_voix', v.checked ? 'oui' : 'non'); if (!v.checked) { try { speechSynthesis.cancel(); } catch (e) { /* rien */ } } };
+    }
     // Pages par étape : petite recherche au-dessus de la liste
     if (['devis', 'relances', 'commandes', 'planning', 'facturer'].indexOf(page) >= 0 && document.querySelector('#main .item')) {
       const tete = document.querySelector('#main .page-head');
