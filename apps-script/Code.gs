@@ -620,6 +620,11 @@ function router_(action, d, user) {
     dossier: function () { return detailDossier_(d.id, user); },
     trajetsPdf: function () { return trajetsPdf_(d, user); },
     chercherAgenda: function () { adminSeul_(user); return chercherAgenda_(d); },
+    adresseGps: function () {
+      const lat = Number(d.lat), lng = Number(d.lng);
+      if (isNaN(lat) || isNaN(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw erreur_('Position invalide.');
+      return { adresse: adresseDePosition_(lat, lng) };
+    },
     savLien: function () { adminSeul_(user); return { url: savLienClient_(d.dossierId || '') }; },
     assistant: function () { return assistant_(d, user); },
     mcpListe: function () { return mcpListe_(user); }

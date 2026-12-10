@@ -3681,10 +3681,25 @@
       fenetre({
         titre: 'Nouveau dossier', sousTitre: 'Pour un client qui n\'a pas de rendez-vous dans l\'agenda.',
         corps: champ('Nom du client *', input('client', '')) +
-          '<div class="row2">' + champ('Date du contact', input('dateRdv', today(), 'date')) + champ('Lieu', input('lieu', '')) + '</div>' +
+          champ('Date du contact', input('dateRdv', today(), 'date')) +
+          champ('Lieu', input('lieu', '') + '<div class="actions" style="margin-top:6px"><button type="button" class="btn small" data-geo-lieu>📍 Utiliser ma position</button></div>',
+            'Tapez l\'adresse, ou touchez le bouton quand vous êtes sur place.') +
           champ('Notes', '<textarea name="notes" rows="3" placeholder="Ce que veut le client…"></textarea>') +
           champ('Numéro de devis', input('numDevis', ''), 'Seulement si le devis est déjà envoyé. Le dossier passera alors directement en « Devis envoyé ».'),
         bouton: 'Créer le dossier',
+        apres: (form) => {
+          const b = form.querySelector('[data-geo-lieu]');
+          b.onclick = async () => {
+            b.disabled = true;
+            try {
+              const p = await maPosition();
+              const r = await api('adresseGps', { lat: p.lat, lng: p.lng });
+              form.querySelector('[name=lieu]').value = r.adresse || (p.lat + ', ' + p.lng);
+              toast(r.adresse ? 'Adresse trouvée' : 'Adresse introuvable : position GPS inscrite');
+            } catch (e) { toast(e.message || 'Position introuvable'); }
+            b.disabled = false;
+          };
+        },
         valider: async (v) => {
           if (!v.client) throw new Error('Le nom du client est obligatoire.');
           const r = await agir('creerDossier', v, 'Dossier créé');
