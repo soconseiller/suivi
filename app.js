@@ -3189,10 +3189,10 @@
             li.className = 'art-ligne tr-ligne';
             li.style.display = 'block';
             li.style.marginBottom = '12px';
-            li.innerHTML = '<div class="row2">' + champ('Nom de la tranche', '<input class="tr-nom" value="Tranche ' + n + '">') +
+            li.innerHTML = '<div class="row2">' + champ('Nom de la tranche', '<input type="text" class="tr-nom" value="Tranche ' + n + '">') +
               champ('Montant (€ HT)', '<input class="tr-montant" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Facultatif">') + '</div>' +
               '<div class="row2">' + champ('Date prévue', '<input class="tr-date" type="date">') +
-              champ('Travaux de cette tranche', '<input class="tr-desc" placeholder="Ex. : étage, façade nord…">') + '</div>' +
+              champ('Travaux de cette tranche', '<input type="text" class="tr-desc" placeholder="Ex. : étage, façade nord…">') + '</div>' +
               '<button type="button" class="link tr-retirer">Retirer cette tranche</button>';
             li.querySelector('.tr-retirer').onclick = () => { li.remove(); majTotal(); };
             li.querySelector('.tr-montant').oninput = majTotal;
