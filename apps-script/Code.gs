@@ -1461,6 +1461,14 @@ const ASSISTANT_OUTILS = [
     input_schema: { type: 'object', properties: { dossierId: { type: 'string' }, etape: { type: 'string', enum: ASSISTANT_ETAPES_OK }, note: { type: 'string' } }, required: ['dossierId', 'etape'] } },
   { name: 'proposer_note', description: "PROPOSE d'enregistrer un texte (compte rendu de chantier ou de rendez-vous) dans les messages du dossier. Validation obligatoire.",
     input_schema: { type: 'object', properties: { dossierId: { type: 'string' }, texte: { type: 'string' } }, required: ['dossierId', 'texte'] } },
+  { name: 'proposer_sav_modif', description: "PROPOSE de modifier une demande SAV existante (statut, urgence, garantie, date d'intervention, note, description). Utiliser l'identifiant donné par lister_sav. Validation obligatoire.",
+    input_schema: { type: 'object', properties: { savId: { type: 'string' }, statut: { type: 'string', enum: ['a_traiter', 'planifie', 'fait', 'refuse'] },
+      urgence: { type: 'string', enum: ['bloquant', 'genant', 'cosmetique'] }, garantie: { type: 'string', enum: ['oui', 'non', ''], description: "oui = sous garantie, non = facturable, vide = à voir" },
+      datePrevue: { type: 'string', description: 'AAAA-MM-JJ' }, noteFin: { type: 'string' }, description: { type: 'string' } }, required: ['savId'] } },
+  { name: 'proposer_sav_heures', description: "PROPOSE d'ajouter des heures passées sur une demande SAV (de 0,25 à 24 h). Validation obligatoire.",
+    input_schema: { type: 'object', properties: { savId: { type: 'string' }, heures: { type: 'number' }, libelle: { type: 'string' }, date: { type: 'string', description: 'AAAA-MM-JJ, sinon aujourd\'hui' } }, required: ['savId', 'heures'] } },
+  { name: 'proposer_sav_materiel', description: "PROPOSE d'ajouter du matériel utilisé sur une demande SAV. Validation obligatoire.",
+    input_schema: { type: 'object', properties: { savId: { type: 'string' }, libelle: { type: 'string' }, quantite: { type: 'string' }, montant: { type: 'number', description: 'En euros, facultatif' } }, required: ['savId', 'libelle'] } },
   { name: 'proposer_sav', description: "PROPOSE de créer une demande SAV. Indiquer le dossier si on le connaît, sinon le nom du client. Validation obligatoire.",
     input_schema: { type: 'object', properties: {
       dossierId: { type: 'string' }, clientNom: { type: 'string' }, description: { type: 'string' },
@@ -1548,6 +1556,29 @@ function assistantProposition_(nom, a) {
     const n = nomDossier(a.dossierId); if (!n) return { erreur: 'Dossier introuvable.' };
     const t = String(a.texte || '').trim(); if (!t) return { erreur: 'Texte vide.' };
     return { type: 'note', args: { dossierId: String(a.dossierId), texte: t.slice(0, 4000) }, resume: 'Enregistrer ce compte rendu dans les messages de ' + n + '.', apercu: t.slice(0, 600) };
+  }
+  if (nom === 'proposer_sav_modif' || nom === 'proposer_sav_heures' || nom === 'proposer_sav_materiel') {
+    const sv = trouver_('Sav', 'id', String(a.savId || ''));
+    if (!sv) return { erreur: 'SAV introuvable : cherche son identifiant avec lister_sav.' };
+    const dd = sv.dossierId && trouver_('Dossiers', 'id', sv.dossierId);
+    const qui = dd ? (dd.chantier || dd.client) : (sv.clientNom || 'sans nom');
+    if (nom === 'proposer_sav_heures') {
+      const h = Number(String(a.heures).replace(',', '.'));
+      if (!(h > 0) || h > 24) return { erreur: 'Heures : entre 0 et 24.' };
+      return { type: 'sav_heures', args: { savId: sv.id, heures: h, libelle: String(a.libelle || '').slice(0, 200), date: a.date || '' }, resume: 'Ajouter ' + h + ' h au SAV de ' + qui + '.' };
+    }
+    if (nom === 'proposer_sav_materiel') {
+      if (!String(a.libelle || '').trim()) return { erreur: 'Indiquez le matériel.' };
+      return { type: 'sav_materiel', args: { savId: sv.id, libelle: String(a.libelle).trim().slice(0, 200), quantite: String(a.quantite || '1'), montant: a.montant === undefined ? '' : a.montant },
+        resume: 'Noter du matériel (' + String(a.libelle).trim() + ') sur le SAV de ' + qui + '.' };
+    }
+    const champs = {}, lib = [];
+    ['statut', 'urgence', 'garantie', 'datePrevue', 'noteFin', 'description'].forEach(function (k) {
+      if (a[k] !== undefined) { champs[k] = String(a[k]); lib.push(k === 'statut' ? 'statut « ' + (LIB_STATUT_SAV[a[k]] || a[k]) + ' »' : k === 'urgence' ? 'urgence ' + a[k] : k === 'garantie' ? 'garantie ' + (a[k] || 'à voir') : k === 'datePrevue' ? 'intervention le ' + a[k] : k === 'noteFin' ? 'note' : 'description'); }
+    });
+    if (!lib.length) return { erreur: 'Rien à modifier.' };
+    if (champs.statut && !LIB_STATUT_SAV[champs.statut]) return { erreur: 'Statut inconnu.' };
+    return { type: 'sav_modif', args: Object.assign({ savId: sv.id }, champs), resume: 'Modifier le SAV de ' + qui + ' : ' + lib.join(', ') + '.' };
   }
   if (nom === 'proposer_sav') {
     const n = nomDossier(a.dossierId);
@@ -1703,12 +1734,12 @@ function mcpAppel_(req) {
   const outil = String(req.outil || ''), a = req.args || {};
   const lectures = ['situation', 'chercher_dossiers', 'lire_dossier', 'lister_sav'];
   if (lectures.indexOf(outil) >= 0) return assistantExecuter_(outil, a);
-  const ecritures = { noter_avancement: 'proposer_avancement', changer_etape: 'proposer_etape', ajouter_note: 'proposer_note', creer_sav: 'proposer_sav' };
+  const ecritures = { noter_avancement: 'proposer_avancement', changer_etape: 'proposer_etape', ajouter_note: 'proposer_note', creer_sav: 'proposer_sav', modifier_sav: 'proposer_sav_modif', ajouter_heures_sav: 'proposer_sav_heures', ajouter_materiel_sav: 'proposer_sav_materiel' };
   if (!ecritures[outil]) throw erreur_('Outil inconnu.');
   const p = assistantProposition_(ecritures[outil], a);
   if (p.erreur) return { erreur: p.erreur };
   assistantAppliquer_(p, user);
-  log_(p.args.dossierId || '', user, 'Connecteur Claude', outil);
+  log_(p.args.dossierId || '', user, 'Connecteur Claude', outil + (p.args.savId ? ' (SAV ' + p.args.savId + ')' : ''));
   return { ok: true, fait: p.resume };
 }
 
@@ -1722,6 +1753,9 @@ function assistantAppliquer_(d, user) {
     changerEtape_(a.dossierId, a.etape, user, 'Assistant' + (a.note ? ' : ' + a.note : '')); return { ok: true };
   }
   if (d.type === 'note') { commentaire_({ id: a.dossierId, texte: a.texte }, user); return { ok: true }; }
+  if (d.type === 'sav_modif') { const p = Object.assign({}, a); p.id = a.savId; delete p.savId; savModifier_(p, user); return { ok: true }; }
+  if (d.type === 'sav_heures') { savLigne_({ savId: a.savId, genre: 'temps', heures: a.heures, libelle: a.libelle, date: a.date }, user); return { ok: true }; }
+  if (d.type === 'sav_materiel') { savLigne_({ savId: a.savId, genre: 'materiel', libelle: a.libelle, quantite: a.quantite, montant: a.montant }, user); return { ok: true }; }
   if (d.type === 'sav') { return savCreer_({ dossierId: a.dossierId, clientNom: a.clientNom, description: a.description, urgence: a.urgence }, user); }
   throw erreur_('Action inconnue.');
 }
