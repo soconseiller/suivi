@@ -56,11 +56,12 @@
     ['discussion', 'Discussion des chantiers', 'Messages, photos et fichiers échangés par l\'équipe sur chaque chantier, avec les pastilles de messages non lus.'],
     ['documents', 'Documents des chantiers', 'Plans, photos, fiches techniques… rangés par type dans chaque chantier.'],
     ['presences', 'Présences et trajets', '« Ma journée » des techniciens, équipe et présences, relevé des trajets en PDF et rappel de présence.'],
-    ['conges', 'Congés et absences', 'Demandes d\'absence des techniciens, validation et inscription dans l\'agenda.']
+    ['conges', 'Congés et absences', 'Demandes d\'absence des techniciens, validation et inscription dans l\'agenda.'],
+    ['sav', 'SAV', 'Demandes après chantier : dictée vocale, photos, heures et matériel, lien pour que le client signale lui-même.']
   ];
   const MAILS_MODULE = {
     commande_materiel: 'materiel', materiel_demande: 'materiel', livraison: 'materiel', reception: 'materiel', reception_nc: 'materiel',
-    pv_reserves: 'pv', nouveau_message: 'discussion', presence: 'presences', conge_demande: 'conges', conge_reponse: 'conges'
+    pv_reserves: 'pv', nouveau_message: 'discussion', presence: 'presences', conge_demande: 'conges', conge_reponse: 'conges', sav_nouveau: 'sav', sav_relance: 'sav'
   };
   /** Le module est-il actif ? (actif par défaut) */
   const mod = (cle) => !S.data || !S.data.reglages || S.data.reglages['mod_' + cle] !== 'non';
@@ -463,6 +464,7 @@
       lien('#/facturer', 'À facturer', c.factures, c.factures) +
       lien('#/archives', 'Archives') +
       '<div class="nav-sep"></div>' +
+      (mod('sav') ? lien('#/sav', 'SAV', (S.data.sav || []).filter((x) => x.statut === 'a_traiter').length, (S.data.sav || []).some((x) => x.statut === 'a_traiter' && x.urgence === 'bloquant')) : '') +
       lien('#/terrain', 'Chantiers (vue terrain)', totalNonLus(), true) +
       (mod('presences') && ((S.data.users || []).find((x) => x.email === S.data.user.email) || {}).chantiers === 'oui' ? lien('#/journee', 'Ma journée', c.jourNonDeclare ? '!' : '', true) : '') +
       (mod('presences') ? lien('#/equipe', 'Équipe et présences') : '') +
@@ -504,6 +506,7 @@
         case 'equipe': html = !mod('presences') ? desactive('Présences et trajets') : estAdmin() ? vueEquipe(parts[1]) : '<div class="empty">Réservé à l\'administrateur.</div>'; break;
         case 'agenda': html = estAdmin() ? vueAgenda() : '<div class="empty">Réservé à l\'administrateur.</div>'; break;
         case 'notifications': html = vueNotifications(); break;
+        case 'sav': html = parts[1] ? vueSavFiche(parts[1]) : vueSav(); break;
         case 'terrain':
           if (parts[1]) { await chargerDossier(parts[1]); html = vueTerrainChantier(); } else html = vueTerrain();
           break;
@@ -636,7 +639,7 @@
     const h = new Date().getHours();
     return '<div class="page-head"><div><h1>' + (h < 18 ? 'Bonjour' : 'Bonsoir') + ' ' + esc((u.nom || '').split(' ')[0]) + '</h1>' +
       '<p>' + fr(t, true) + ' · ' + ds.filter(ouvert).length + ' dossiers ouverts</p></div>' +
-      '<div class="actions"><button class="btn" data-act="nouveau">+ Nouveau dossier</button><button class="btn" data-act="scan">Lire l\'agenda maintenant</button><a class="btn" href="#/agenda">Chercher dans l\'agenda</a></div></div>' +
+      '<div class="actions">' + boutonSav() + '<button class="btn" data-act="nouveau">+ Nouveau dossier</button><button class="btn" data-act="scan">Lire l\'agenda maintenant</button><a class="btn" href="#/agenda">Chercher dans l\'agenda</a></div></div>' +
       '<div class="loupe"><svg class="loupe-ico" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
       '<input type="search" id="loupe" placeholder="Rechercher : plusieurs mots possibles (ex. : dupont dax tableau)" autocomplete="off" aria-label="Rechercher un dossier">' +
       '<div id="loupe-res" class="loupe-res" hidden></div></div>' +
@@ -903,7 +906,9 @@
     const retour = { devis_a_faire: ['#/devis', 'Devis à faire'], devis_envoye: ['#/relances', 'Relances clients'], commande: mod('materiel') ? ['#/commandes', 'Devis validé'] : ['#/planning', 'Planning'], materiel: ['#/planning', 'Planning'], planifie: ['#/planning', 'Planning'], en_cours: ['#/planning', 'Planning'], termine: ['#/facturer', 'À facturer'] }[d.etape] || ['#/archives', 'Archives'];
     return '<a class="back" href="' + retour[0] + '">← ' + retour[1] + '</a>' +
       '<div class="page-head"><div><h1>' + esc(nomClient(d)) + '</h1><p>' + pillEtape(d) + (d.chantier ? ' · ' + esc(d.chantier) : '') + (d.demo === 'oui' ? ' · <span class="pill grey">démo</span>' : '') + '</p></div>' +
-      '<div class="actions">' + actions + '<button class="btn" data-act="modifier" data-id="' + d.id + '">Modifier</button>' + btnRetour(d) + '</div></div>' +
+      '<div class="actions">' + actions + '<button class="btn" data-act="modifier" data-id="' + d.id + '">Modifier</button>' +
+      (mod('sav') && d.dateValidation ? '<button class="btn" data-act="savNouveau" data-id="' + d.id + '">🎙️ SAV</button><button class="btn" data-act="savLienDossier" data-id="' + d.id + '">Lien SAV pour le client</button>' : '') +
+      btnRetour(d) + '</div></div>' +
       steps +
       '<div class="grid two">' +
       '<div>' +
@@ -938,7 +943,7 @@
           ['Terminé le', fr(d.dateFinChantier)]
         ]) + blocTemps(d) + '<div class="progress-line" style="margin:12px 0 4px"><div class="progress"><span style="width:' + (Number(d.avancement) || 0) + '%"></span></div><strong>' + (Number(d.avancement) || 0) + ' %</strong></div>'
         : '<p class="muted">Pas encore planifié.</p>' + (d.tempsPrevu ? '<p class="small">Temps prévu : <strong>' + temps(d.tempsPrevu) + '</strong></p>' : '')) + '</div>' +
-      (mod('pv') && (['en_cours', 'termine', 'facture'].indexOf(d.etape) >= 0 || d.pvStatut || (S.dossier.documents || []).some((x) => x.type !== 'devis'))
+      (mod('pv') && (['en_cours', 'termine', 'facture'].indexOf(d.etape) >= 0 || d.pvStatut || (S.dossier.documents || []).some((x) => x.type !== 'devis' && x.type !== 'sav'))
         ? '<div class="card"><h2>PV de réception</h2>' + blocPV(d, S.dossier.documents || []) + '</div>' : '') +
       '<div class="card"><h2>Factures</h2>' + (factures.length ? '<ul class="mini-list">' + factures.map((f) =>
         '<li><span>' + (f.type === 'finale' ? 'Facture finale' : 'Intermédiaire ' + esc(f.pourcentage) + ' %') + '<br><span class="muted small">demandée le ' + fr(f.dateDemande) + (f.commentaire ? ' · ' + esc(f.commentaire) : '') + '</span></span>' +
@@ -990,6 +995,7 @@
 
   /** Tous les documents du dossier, rangés par type (plans, devis, photos…), avec recherche par nom */
   function blocDocuments(d, docs) {
+    docs = docs.filter((x) => x.type !== 'sav');
     const ordre = typesDocs().map((t) => t.cle);
     const groupes = typesDocs().map((t) => ({ t, docs: docs.filter((x) => x.type === t.cle) })).filter((g) => g.docs.length);
     const autres = docs.filter((x) => ordre.indexOf(x.type) < 0);
@@ -1442,7 +1448,7 @@
     };
     const tuile = (n, lib, filtre, alerte) => (filtre ? '<button type="button" data-techfiltre="' + filtre + '"' : '<div') + ' class="stat' + (alerte && n ? ' alert' : '') + '">' +
       '<div class="n">' + n + '</div><div class="l">' + lib + '</div>' + (filtre ? '</button>' : '</div>');
-    return '<div class="page-head"><div><h1>Bonjour ' + esc(prenom(moi())) + '</h1><p>' + fr(t, true) + '</p></div></div>' +
+    return '<div class="page-head"><div><h1>Bonjour ' + esc(prenom(moi())) + '</h1><p>' + fr(t, true) + '</p></div>' + (mod('sav') ? '<div class="actions">' + boutonSav() + '</div>' : '') + '</div>' +
       (mod('presences') && !p && jourTravaille(t) && !congeDuJour(moi(), t) ? '<a class="note-orange" href="#/journee" style="display:block;text-decoration:none">📋 Ta journée n\'est pas encore déclarée. <strong>La remplir</strong></a>' : '') +
       carteNotifs() + carteMessages() + '<div style="height:16px"></div>' +
       '<div class="loupe" style="margin-bottom:16px"><input type="search" id="tech-q" placeholder="Rechercher un chantier : client, commune, n° de commande…" aria-label="Rechercher un chantier" autocomplete="off" value="' + esc(S.techQ || '') + '"></div>' +
@@ -2189,7 +2195,7 @@
       '<div class="help">Dans l\'objet et le texte, ces mots entre accolades sont remplacés automatiquement : ' +
       ['client', 'numero_devis', 'date_rdv', 'numero_commande', 'date_validation', 'chantier', 'lieu', 'zone', 'fournisseur', 'date_livraison', 'quand', 'reception', 'receptionne_par', 'numero_bl',
         'pv', 'reserves', 'avancement', 'pourcentage', 'commentaire', 'prochaine_relance', 'demande_par', 'liste_materiel', 'prenom', 'date', 'technicien', 'motif', 'periode',
-        'decision', 'reponse', 'phrase_conges', 'changement', 'auteur', 'message', 'entreprise']
+        'decision', 'reponse', 'phrase_conges', 'changement', 'auteur', 'message', 'urgence', 'entreprise']
         .map((x) => '<code>{' + x + '}</code>').join(' ') + '. Un bouton vers l\'appli est ajouté en bas de chaque mail.</div>' +
       mails + '<button class="btn primary" data-act="saveMails" style="margin-top:6px">Enregistrer les mails</button></div>' +
 
@@ -2496,6 +2502,222 @@
   /* ================================================================
    * FENÊTRES (FORMULAIRES)
    * ================================================================ */
+  /* ================================================================
+   * SAV : demandes après chantier (voix ou clavier, photos, heures, matériel)
+   * ================================================================ */
+  const SAV_STATUT = { a_traiter: 'À traiter', planifie: 'Planifié', fait: 'Fait', refuse: 'Refusé / hors garantie' };
+  const SAV_URGENCE = { bloquant: 'Bloquant', genant: 'Gênant', cosmetique: 'Cosmétique' };
+  const SAV_COULEUR = { a_traiter: 'red', planifie: 'amber', fait: 'green', refuse: 'grey' };
+  async function copierLien(url, message) {
+    try { await navigator.clipboard.writeText(url); toast(message); }
+    catch (e) { window.prompt('Copiez ce lien :', url); }
+  }
+  const boutonSav = () => (S.data && mod('sav') ? '<button class="btn orange" data-act="savNouveau">🎙️ Signaler un SAV</button>' : '');
+  const savChantier = (id) => (S.data.savChantiers || []).find((c) => c.id === id);
+  const savTitre = (s) => { const c = s.dossierId && savChantier(s.dossierId); return c ? c.nom : (s.clientNom || 'Sans nom'); };
+  const savLignes = (id, genre) => (S.data.savLignes || []).filter((l) => l.savId === id && (!genre || l.genre === genre));
+  const savHeures = (id) => savLignes(id, 'temps').reduce((t, l) => t + (Number(l.heures) || 0), 0);
+  const savMontant = (id) => savLignes(id, 'materiel').reduce((t, l) => t + (Number(l.montant) || 0), 0);
+  const euros = (x) => (Math.round(x * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  const savDocsDe = (id) => (S.data.savDocs || []).filter((x) => x.element === id);
+  const pillSav = (s) => '<span class="pill ' + SAV_COULEUR[s.statut] + '">' + esc(SAV_STATUT[s.statut] || s.statut) + '</span>' +
+    (s.urgence === 'bloquant' ? ' <span class="pill red">Bloquant</span>' : s.urgence === 'cosmetique' ? ' <span class="pill grey">Cosmétique</span>' : '');
+
+  function vueSav() {
+    const liste = (S.data.sav || []).slice();
+    const filtre = S.savFiltre || 'a_traiter';
+    const cnt = (st) => liste.filter((s) => s.statut === st).length;
+    const vus = liste.filter((s) => filtre === 'tous' || s.statut === filtre)
+      .sort((a, b) => ((a.urgence === 'bloquant' ? 0 : 1) - (b.urgence === 'bloquant' ? 0 : 1)) || (a.creeLe < b.creeLe ? 1 : -1));
+    const onglet = (k, lib) => '<button type="button" class="btn small' + (filtre === k ? ' primary' : '') + '" data-act="savFiltre" data-f="' + k + '">' + lib + (k === 'tous' ? '' : ' (' + cnt(k) + ')') + '</button>';
+    const carte = (s) => '<a class="card sav-item" href="#/sav/' + s.id + '">' +
+      '<div class="sav-tete"><strong>' + esc(savTitre(s)) + '</strong>' + pillSav(s) + '</div>' +
+      '<p class="sav-texte">' + esc(String(s.description || '').slice(0, 220)) + (String(s.description || '').length > 220 ? '…' : '') + '</p>' +
+      '<div class="muted small">' + fr(String(s.creeLe).slice(0, 10)) + ' · ' + esc(s.creePar || '') + (s.source === 'client' ? ' · <strong>signalé par le client</strong>' : '') +
+      (savHeures(s.id) ? ' · ' + nb(savHeures(s.id)) + ' h' : '') + (savDocsDe(s.id).length ? ' · ' + savDocsDe(s.id).length + ' fichier(s)' : '') + '</div></a>';
+
+    // Ce que coûte le SAV : heures et matériel, chantier par chantier
+    const par = {};
+    liste.forEach((s) => {
+      const k = savTitre(s);
+      par[k] = par[k] || { n: 0, h: 0, m: 0 };
+      par[k].n += 1; par[k].h += savHeures(s.id); par[k].m += savMontant(s.id);
+    });
+    const lignes = Object.keys(par).sort((a, b) => par[b].n - par[a].n || par[b].h - par[a].h).slice(0, 8);
+    const totH = liste.reduce((t, s) => t + savHeures(s.id), 0);
+    const totM = liste.reduce((t, s) => t + savMontant(s.id), 0);
+    const synthese = liste.length ? '<div class="card"><h2>Ce que coûte le SAV</h2>' +
+      '<div class="sav-chiffres"><div><strong>' + liste.length + '</strong><span>demande(s)</span></div><div><strong>' + nb(totH) + ' h</strong><span>passées</span></div>' +
+      (estAdmin() ? '<div><strong>' + euros(totM) + '</strong><span>de matériel (montants saisis)</span></div>' : '') + '</div>' +
+      '<div style="overflow-x:auto"><table class="users"><thead><tr><th>Chantier ou client</th><th>SAV</th><th>Heures</th>' + (estAdmin() ? '<th>Matériel</th>' : '') + '</tr></thead><tbody>' +
+      lignes.map((k) => '<tr><td>' + esc(k) + '</td><td>' + par[k].n + '</td><td>' + nb(par[k].h) + ' h</td>' + (estAdmin() ? '<td>' + euros(par[k].m) + '</td>' : '') + '</tr>').join('') +
+      '</tbody></table></div></div>' : '';
+    const lienClient = estAdmin() ? '<div class="card"><h2>Le client signale lui-même</h2>' +
+      '<p class="muted small" style="margin-top:0">Chaque chantier a son propre lien (bouton « Lien SAV pour le client » dans la fiche du chantier) : la demande arrive déjà rattachée au bon chantier. ' +
+      'Ce lien unique sert aux autres cas : le client indique alors son nom et l\'adresse.</p>' +
+      '<div class="actions"><button class="btn" data-act="savLienUnique">Copier le lien unique</button></div></div>' : '';
+    return '<div class="page-head"><div><h1>SAV</h1><p>Demandes après chantier : à traiter, planifiées, faites.</p></div><div class="actions">' + boutonSav() + '</div></div>' +
+      '<div class="actions" style="margin-bottom:14px">' + onglet('a_traiter', 'À traiter') + onglet('planifie', 'Planifiés') + onglet('fait', 'Faits') + onglet('refuse', 'Refusés') + onglet('tous', 'Tous') + '</div>' +
+      (vus.length ? '<div class="stack">' + vus.map(carte).join('') + '</div>' : '<div class="empty">Aucune demande ici.</div>') +
+      '<div style="height:16px"></div>' + synthese + lienClient;
+  }
+
+  function vueSavFiche(id) {
+    const s = (S.data.sav || []).find((x) => x.id === id);
+    if (!s) return '<a class="back" href="#/sav">← SAV</a><div class="empty">Cette demande n\'existe plus.</div>';
+    const admin = estAdmin();
+    const docs = savDocsDe(id);
+    const estImg = (x) => /^image\//.test(x.mime || '');
+    const bloc = docs.length ? '<div class="docs">' + docs.map((x) => '<div class="doc">' +
+      (/^audio\//.test(x.mime || '') ? '<a href="' + lienDrive(x.fichier) + '" target="_blank" rel="noopener"><span class="doc-ico">🎧</span><span class="doc-nom">Message vocal</span></a>'
+        : '<a href="' + lienDrive(x.fichier) + '" target="_blank" rel="noopener">' + (estImg(x) ? '<img src="https://drive.google.com/thumbnail?id=' + esc(x.fichier) + '&sz=w320" alt="" loading="lazy">' : '<span class="doc-ico">' + esc(typeDoc(x)) + '</span>') + '<span class="doc-nom">' + esc(x.nom || 'Fichier') + '</span></a>') +
+      (admin ? '<span class="doc-liens"><button class="link danger" data-act="supprDoc" data-id="' + x.id + '">retirer</button></span>' : '') + '</div>').join('') + '</div>' : '<p class="muted small" style="margin-top:0">Aucune photo ni vocal.</p>';
+    const moi = S.data.user.email;
+    const temps = savLignes(id, 'temps').sort((a, b) => (a.date < b.date ? 1 : -1));
+    const mat = savLignes(id, 'materiel');
+    const retirer = (l) => (admin || l.email === moi ? '<button class="link danger" data-act="savLigneSuppr" data-id="' + l.id + '">retirer</button>' : '');
+    const lienDos = s.dossierId && admin && parId(s.dossierId) ? ' · <a href="#/dossier/' + s.dossierId + '">voir le chantier</a>' : '';
+    const statutBtn = (st, lib, cls) => s.statut !== st ? '<button class="btn small ' + (cls || '') + '" data-act="savStatut" data-id="' + s.id + '" data-statut="' + st + '">' + lib + '</button>' : '';
+    const respNom = s.responsable ? nomUser(s.responsable) : '';
+    return '<a class="back" href="#/sav">← SAV</a>' +
+      '<div class="page-head"><div><h1>' + esc(savTitre(s)) + '</h1><p>' + pillSav(s) + lienDos + '</p></div>' +
+      '<div class="actions">' + statutBtn('planifie', 'Planifié') + statutBtn('fait', 'Marquer fait', 'green') + statutBtn('a_traiter', 'Rouvrir') +
+      (admin ? statutBtn('refuse', 'Refuser') + '<button class="btn small" data-act="savModifier" data-id="' + s.id + '">Modifier</button>' : '') + '</div></div>' +
+      '<div class="grid two"><div>' +
+      '<div class="card"><h2>Demande</h2><p style="white-space:pre-line;margin-top:0">' + esc(s.description) + '</p>' +
+      kv([
+        ['Enregistrée', fr(String(s.creeLe).slice(0, 10)) + ' par ' + esc(s.creePar || '') + (s.source === 'client' ? ' (formulaire client)' : '')],
+        ['Urgence', esc(SAV_URGENCE[s.urgence] || '')],
+        ['Client', esc(s.clientNom || '')],
+        ['Téléphone', s.clientTel ? '<a href="tel:' + esc(s.clientTel) + '">' + esc(s.clientTel) + '</a>' : ''],
+        ['Mail', s.clientEmail ? '<a href="mailto:' + esc(s.clientEmail) + '">' + esc(s.clientEmail) + '</a>' : ''],
+        ['Adresse', s.clientAdresse ? '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.clientAdresse) + '" target="_blank" rel="noopener">' + esc(s.clientAdresse) + '</a>' : '']
+      ]) + '</div>' +
+      '<div class="card"><h2>Photos et vocaux</h2>' + bloc +
+      '<div class="actions" style="margin-top:12px"><label class="btn small">📷 Ajouter une photo<input type="file" accept="image/*,audio/*" hidden multiple data-savfichier data-id="' + s.id + '"></label></div></div>' +
+      '</div><div>' +
+      '<div class="card"><h2>Suivi</h2>' + kv([
+        ['Statut', esc(SAV_STATUT[s.statut])],
+        ['Garantie', s.garantie === 'oui' ? 'Sous garantie' : s.garantie === 'non' ? 'Facturable' : 'À voir'],
+        ['Responsable', esc(respNom)],
+        ['Intervention prévue', s.datePrevue ? fr(s.datePrevue, true) : ''],
+        ['Fait le', s.dateFait ? fr(s.dateFait) : ''],
+        ['Note', esc(s.noteFin || '')]
+      ]) + '</div>' +
+      '<div class="card"><h2>Heures passées <span class="pill grey">' + nb(savHeures(id)) + ' h</span></h2>' +
+      (temps.length ? '<ul class="mini-list">' + temps.map((l) => '<li><span>' + fr(l.date) + ' · ' + esc(l.qui || '') + (l.libelle ? '<br><span class="muted small">' + esc(l.libelle) + '</span>' : '') + '</span><span class="actions" style="justify-content:flex-end"><strong>' + nb(Number(l.heures)) + ' h</strong>' + retirer(l) + '</span></li>').join('') + '</ul>' : '<p class="muted small" style="margin-top:0">Aucune heure saisie.</p>') +
+      '<div class="actions" style="margin-top:10px"><button class="btn small" data-act="savHeures" data-id="' + s.id + '">+ Heures</button></div></div>' +
+      '<div class="card"><h2>Matériel utilisé' + (admin ? ' <span class="pill grey">' + euros(savMontant(id)) + '</span>' : '') + '</h2>' +
+      (mat.length ? '<ul class="mini-list">' + mat.map((l) => '<li><span>' + esc(l.libelle) + ' <span class="muted small">× ' + esc(l.quantite || '1') + ' · ' + esc(l.qui || '') + '</span></span><span class="actions" style="justify-content:flex-end">' + (admin && l.montant !== '' ? '<strong>' + euros(Number(l.montant)) + '</strong>' : '') + retirer(l) + '</span></li>').join('') + '</ul>' : '<p class="muted small" style="margin-top:0">Aucun matériel noté.</p>') +
+      '<div class="actions" style="margin-top:10px"><button class="btn small" data-act="savMateriel" data-id="' + s.id + '">+ Matériel</button></div></div>' +
+      (admin ? '<div class="actions" style="margin-top:16px"><button class="btn ghost danger" data-act="savSuppr" data-id="' + s.id + '">Supprimer cette demande</button></div>' : '') +
+      '</div></div>';
+  }
+
+  /** Fenêtre « Signaler un SAV » : chantier, description dictée ou écrite, vocal, photos */
+  function formSav(dossierIdInit) {
+    const chantiers = (S.data.savChantiers || []).slice();
+    const option = (c) => '<option value="' + esc(c.id) + '"' + (c.id === dossierIdInit ? ' selected' : '') + '>' + esc(c.nom + (c.client && c.client !== c.nom ? ' – ' + c.client : '') + (c.lieu ? ' · ' + c.lieu : '')) + '</option>';
+    fenetre({
+      titre: 'Signaler un SAV', sousTitre: 'Parlez ou écrivez : les administrateurs sont prévenus tout de suite.',
+      corps: '<div class="sav-voix"><button type="button" class="btn orange" data-savparler>🎙️ Parler</button>' +
+        '<button type="button" class="btn" data-savvocal>⏺ Enregistrer un vocal</button><span class="muted small" data-savetat></span></div>' +
+        champ('Le problème *', '<textarea name="description" rows="5" placeholder="Ex. : la porte de la cuisine frotte en bas, le client demande un passage."></textarea>',
+          '« Parler » écrit ce que vous dites (relisez et corrigez). « Enregistrer un vocal » joint votre voix telle quelle.') +
+        champ('Chantier concerné *', '<input type="search" data-savq placeholder="Chercher : client, chantier, commune…" autocomplete="off">' +
+          '<select name="dossierId" size="5" data-savliste><option value="">— Chantier pas dans la liste —</option>' + chantiers.map(option).join('') + '</select>') +
+        '<div data-savlibre hidden>' + champ('Nom du client *', input('clientNom', '')) + champ('Téléphone', input('clientTel', '', 'tel')) + champ('Adresse', input('clientAdresse', '')) + '</div>' +
+        '<div class="field"><span>Urgence</span><div class="choices" role="radiogroup">' +
+        '<label><input type="radio" name="urgence" value="bloquant"><span>Bloquant</span></label>' +
+        '<label><input type="radio" name="urgence" value="genant" checked><span>Gênant</span></label>' +
+        '<label><input type="radio" name="urgence" value="cosmetique"><span>Cosmétique</span></label></div></div>' +
+        champ('Photos (facultatif)', '<input type="file" name="savPhotos" accept="image/*" multiple>'),
+      bouton: 'Envoyer le SAV', classe: 'orange',
+      apres: (form) => {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const ta = form.querySelector('textarea[name=description]');
+        const etat = form.querySelector('[data-savetat]');
+        const btnP = form.querySelector('[data-savparler]');
+        const btnV = form.querySelector('[data-savvocal]');
+        const sel = form.querySelector('[data-savliste]');
+        const libre = form.querySelector('[data-savlibre]');
+        let rec = null, mr = null, flux = null, morceaux = [], vocal = null;
+        form._vocal = () => vocal;
+        const arreter = () => {
+          if (rec) { const r = rec; rec = null; try { r.stop(); } catch (e) { /* déjà arrêtée */ } }
+          if (mr && mr.state === 'recording') mr.stop();
+          btnP.textContent = '🎙️ Parler';
+        };
+        $('#modal').addEventListener('close', arreter, { once: true });
+        btnP.onclick = () => {
+          if (rec) { arreter(); return; }
+          if (!SR) { etat.textContent = 'La dictée n\'est pas disponible ici : touchez le micro du clavier.'; ta.focus(); return; }
+          if (mr && mr.state === 'recording') mr.stop();
+          const base = ta.value.trim() ? ta.value.trim() + ' ' : '';
+          rec = new SR();
+          rec.lang = 'fr-FR'; rec.interimResults = true; rec.continuous = true;
+          rec.onresult = (e) => { ta.value = base + Array.from(e.results).map((r) => r[0].transcript).join(' '); };
+          rec.onerror = (e) => { etat.textContent = e.error === 'not-allowed' ? 'Micro refusé : autorisez-le dans le navigateur.' : 'La dictée s\'est arrêtée.'; rec = null; btnP.textContent = '🎙️ Parler'; };
+          rec.onend = () => { if (rec) { rec = null; btnP.textContent = '🎙️ Parler'; etat.textContent = 'Relisez et corrigez si besoin.'; } };
+          rec.start();
+          btnP.textContent = '⏹ Arrêter'; etat.textContent = 'Je vous écoute…';
+        };
+        btnV.onclick = async () => {
+          if (mr && mr.state === 'recording') { mr.stop(); return; }
+          arreter();
+          if (!navigator.mediaDevices || !window.MediaRecorder) { etat.textContent = 'L\'enregistrement vocal n\'est pas disponible sur ce navigateur.'; return; }
+          try {
+            flux = await navigator.mediaDevices.getUserMedia({ audio: true });
+            morceaux = []; vocal = null;
+            mr = new MediaRecorder(flux);
+            mr.ondataavailable = (e) => { if (e.data && e.data.size) morceaux.push(e.data); };
+            mr.onstop = () => {
+              flux.getTracks().forEach((t) => t.stop());
+              vocal = new Blob(morceaux, { type: mr.mimeType || 'audio/webm' });
+              btnV.textContent = '⏺ Refaire le vocal';
+              etat.textContent = 'Vocal enregistré, il sera joint à la demande.';
+            };
+            mr.start();
+            btnV.textContent = '⏹ Arrêter le vocal'; etat.textContent = 'Enregistrement en cours…';
+          } catch (e) { etat.textContent = 'Micro refusé ou indisponible.'; }
+        };
+        // Choix du chantier : filtre à la frappe, et champs « client » si le chantier n'est pas dans la liste
+        const q = form.querySelector('[data-savq]');
+        const majLibre = () => { libre.hidden = !!sel.value; };
+        q.oninput = () => {
+          const mots = sansAccent(q.value).split(/\s+/).filter(Boolean);
+          const vus = chantiers.filter((c) => { const t = sansAccent([c.nom, c.client, c.lieu].join(' ')); return mots.every((m) => t.indexOf(m) >= 0); });
+          sel.innerHTML = '<option value="">— Chantier pas dans la liste —</option>' + vus.slice(0, 80).map(option).join('');
+          majLibre();
+        };
+        q.onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+        sel.onchange = majLibre;
+        majLibre();
+      },
+      valider: async (v, form) => {
+        const vocal = form._vocal && form._vocal();
+        if (!v.description && !vocal) throw new Error('Décrivez le problème : à la voix ou au clavier.');
+        const sansChantier = !v.dossierId;
+        if (sansChantier && !v.clientNom) throw new Error('Choisissez le chantier, ou indiquez le nom du client.');
+        const r = await agir('savCreer', {
+          dossierId: v.dossierId || '', description: v.description || '(Message vocal)', urgence: v.urgence || 'genant',
+          clientNom: sansChantier ? v.clientNom : '', clientTel: sansChantier ? (v.clientTel || '') : '', clientAdresse: sansChantier ? (v.clientAdresse || '') : ''
+        });
+        const id = r && r.resultat && r.resultat.savId;
+        try {
+          if (vocal) {
+            const ext = /mp4|aac/.test(vocal.type) ? '.m4a' : /ogg/.test(vocal.type) ? '.ogg' : '.webm';
+            await televerser(new File([vocal], 'Message vocal' + ext, { type: vocal.type }), 'sav', v.dossierId || '', '', null, { savId: id });
+          }
+          const photos = Array.from(form.querySelector('input[name=savPhotos]').files || []);
+          for (let i = 0; i < photos.length; i++) await televerser(photos[i], 'sav', v.dossierId || '', '', null, { savId: id });
+        } catch (e) { toast('La demande est enregistrée, mais un fichier n\'a pas pu être envoyé : ' + e.message, true); }
+        toast('SAV enregistré : les administrateurs sont prévenus');
+        if (id) location.hash = '#/sav/' + id;
+      }
+    });
+  }
+
   function fenetre(opts) {
     const dlg = $('#modal');
     dlg.innerHTML = '<form method="dialog" novalidate><header><h2>' + esc(opts.titre) + '</h2>' + (opts.sousTitre ? '<p>' + opts.sousTitre + '</p>' : '') + '</header>' +
@@ -3271,6 +3493,48 @@
     docDevis: (el) => FORMS.docDevis(el.dataset.id),
     deposer: (el) => FORMS.deposer(el.dataset.id),
     renommerDoc: (el) => FORMS.renommerDoc(el.dataset.id),
+    savNouveau: (el) => formSav(el && el.dataset ? el.dataset.id : ''),
+    savFiltre: (el) => { S.savFiltre = el.dataset.f; afficher(); },
+    savStatut: (el) => essayer(async () => { await agir('savModifier', { id: el.dataset.id, statut: el.dataset.statut }, 'Statut mis à jour'); await afficher(); }),
+    savLienUnique: () => essayer(async () => { const r = await api('savLien', {}); await copierLien(r.url, 'Lien unique copié : envoyez-le au client'); }),
+    savLienDossier: (el) => essayer(async () => { const r = await api('savLien', { dossierId: el.dataset.id }); await copierLien(r.url, 'Lien copié : le client signale son SAV sur ce chantier'); }),
+    savSuppr: (el) => FORMS.confirmer('Supprimer cette demande ?', 'La demande, ses heures, son matériel et ses photos seront effacés.', 'Supprimer',
+      () => agir('savSupprimer', { id: el.dataset.id }, 'SAV supprimé').then(() => { location.hash = '#/sav'; }), 'danger'),
+    savLigneSuppr: (el) => essayer(async () => { await agir('savLigneSupprimer', { id: el.dataset.id }, 'Ligne retirée'); await afficher(); }),
+    savHeures: (el) => {
+      const id = el.dataset.id;
+      fenetre({
+        titre: 'Heures passées en SAV',
+        corps: champ('Date', input('date', today(), 'date')) + champ('Heures *', input('heures', '', 'number', 'min="0.25" max="24" step="0.25" inputmode="decimal" placeholder="Ex. : 1,5"')) +
+          champ('Ce qui a été fait (facultatif)', input('libelle', '', 'text', 'placeholder="Ex. : réglage de la porte"')),
+        valider: async (v) => { await agir('savLigne', { savId: id, genre: 'temps', date: v.date, heures: v.heures, libelle: v.libelle }, 'Heures enregistrées'); }
+      });
+    },
+    savMateriel: (el) => {
+      const id = el.dataset.id;
+      fenetre({
+        titre: 'Matériel utilisé en SAV',
+        corps: champ('Matériel *', input('libelle', '', 'text', 'placeholder="Ex. : charnière, vis, joint"')) + champ('Quantité', input('quantite', '1')) +
+          (estAdmin() ? champ('Montant en € (facultatif)', input('montant', '', 'number', 'min="0" step="0.01" inputmode="decimal"')) : ''),
+        valider: async (v) => { await agir('savLigne', { savId: id, genre: 'materiel', libelle: v.libelle, quantite: v.quantite, montant: v.montant }, 'Matériel enregistré'); }
+      });
+    },
+    savModifier: (el) => {
+      const s = (S.data.sav || []).find((x) => x.id === el.dataset.id);
+      const techs = (S.data.users || []).filter((u) => u.actif !== 'non' && u.role !== 'be');
+      const o = (v, cur, lib) => '<option value="' + v + '"' + (cur === v ? ' selected' : '') + '>' + lib + '</option>';
+      fenetre({
+        titre: 'Modifier le SAV', sousTitre: esc(savTitre(s)),
+        corps: champ('Statut', '<select name="statut">' + Object.keys(SAV_STATUT).map((k) => o(k, s.statut, SAV_STATUT[k])).join('') + '</select>') +
+          champ('Urgence', '<select name="urgence">' + Object.keys(SAV_URGENCE).map((k) => o(k, s.urgence, SAV_URGENCE[k])).join('') + '</select>') +
+          champ('Garantie', '<select name="garantie">' + o('', s.garantie, 'À voir') + o('oui', s.garantie, 'Sous garantie') + o('non', s.garantie, 'Facturable') + '</select>') +
+          champ('Responsable', '<select name="responsable">' + o('', s.responsable, '—') + techs.map((u) => o(u.email, s.responsable, esc(u.nom || u.email))).join('') + '</select>') +
+          champ('Intervention prévue le', input('datePrevue', s.datePrevue || '', 'date')) +
+          champ('Note', '<textarea name="noteFin" rows="3">' + esc(s.noteFin || '') + '</textarea>') +
+          champ('Description', '<textarea name="description" rows="4">' + esc(s.description || '') + '</textarea>'),
+        valider: async (v) => { await agir('savModifier', Object.assign({ id: s.id }, v), 'SAV mis à jour'); }
+      });
+    },
     supprDoc: (el) => FORMS.confirmer('Retirer ce document ?', 'Il ne sera plus affiché dans le dossier. Le fichier part dans la corbeille Google Drive, où il reste récupérable pendant 30 jours.', 'Retirer',
       () => agir('supprimerDocument', { id: el.dataset.id }, 'Document retiré'), 'danger'),
     saveHoraires: () => essayer(async () => {
@@ -3659,6 +3923,18 @@
   document.addEventListener('change', (ev) => {
     const t = ev.target;
     if (t.matches('input[type=file][data-upload]')) envoyerFichier(t);
+    if (t.matches('input[type=file][data-savfichier]')) {
+      const fichiers = Array.from(t.files || []);
+      const sid = t.dataset.id;
+      const sav = (S.data.sav || []).find((x) => x.id === sid);
+      if (!fichiers.length || !sav) return;
+      essayer(async () => {
+        try {
+          for (let i = 0; i < fichiers.length; i++) await televerser(fichiers[i], 'sav', sav.dossierId || '', '', null, { savId: sid });
+          await afficher();
+        } finally { t.value = ''; }
+      });
+    }
   });
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-tout]');

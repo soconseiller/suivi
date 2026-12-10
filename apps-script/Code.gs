@@ -55,7 +55,7 @@ const SCHEMA = {
   // Discussion du chantier : texte, photo ou document, visible par toute l'équipe
   // kraaft : identifiant du message ou du fichier Kraaft repris (évite les doublons)
   Commentaires: ['id', 'dossierId', 'date', 'auteur', 'auteurEmail', 'texte', 'photo', 'fichier', 'nomFichier', 'mime', 'demo', 'kraaft'],
-  Documents: ['id', 'dossierId', 'type', 'fichier', 'nom', 'mime', 'date', 'auteur', 'demo', 'kraaft'],
+  Documents: ['id', 'dossierId', 'type', 'fichier', 'nom', 'mime', 'date', 'auteur', 'demo', 'kraaft', 'element'],
   // techniciens : ceux prévus sur cette période (adresses séparées par des virgules)
   Interventions: ['id', 'dossierId', 'date', 'creneau', 'travaux', 'eventId', 'demo', 'creeLe', 'dateFin', 'creneauFin', 'techniciens'],
   Historique: ['date', 'dossierId', 'qui', 'action', 'note'],
@@ -71,6 +71,10 @@ const SCHEMA = {
   Lectures: ['email', 'dossierId', 'vuLe'],
   // Téléphones et ordinateurs qui reçoivent les notifications (jeton Firebase), par personne
   Appareils: ['id', 'email', 'jeton', 'appareil', 'creeLe', 'vuLe'],
+  // SAV : une demande par ligne ; Lignes = heures passées et matériel utilisé (genre « temps » ou « materiel »)
+  Sav: ['id', 'dossierId', 'statut', 'urgence', 'garantie', 'description', 'creePar', 'creeEmail', 'creeLe', 'source',
+    'clientNom', 'clientTel', 'clientEmail', 'clientAdresse', 'datePrevue', 'responsable', 'dateFait', 'noteFin', 'majLe', 'demo'],
+  SavLignes: ['id', 'savId', 'genre', 'date', 'email', 'qui', 'libelle', 'heures', 'quantite', 'montant', 'creeLe'],
   Reglages: ['cle', 'valeur'],
   // push : comment prévenir — vide ou « oui » = mail + notification, « non » = mail seul, « seule » = notification seule
   Mails: ['cle', 'nom', 'active', 'destinataires', 'delaiJours', 'rythmeJours', 'jours', 'heure', 'objet', 'texte',
@@ -196,6 +200,12 @@ const MAILS_DEFAUT = [
   ['conge_reponse', 'Réponse à une demande de congé', 'oui', '', '0', '0', '', '',
     'Ta demande d\'absence est {decision}',
     'Bonjour {prenom},\n\nTa demande d\'absence ({motif}) {periode} est {decision}.\n\n{reponse}\n\n{phrase_conges}', 'non', 'non'],
+  ['sav_nouveau', 'SAV : nouvelle demande', 'oui', '', '0', '0', '', '',
+    'SAV {urgence} : {chantier}',
+    'Bonjour,\n\n{auteur} a enregistré une demande de SAV pour {chantier} (urgence : {urgence}) :\n\n{message}'],
+  ['sav_relance', 'SAV à traiter', 'oui', '', '3', '3', JOURS_OUVRES, '8',
+    'SAV pas encore traité : {chantier}',
+    'Bonjour,\n\nLa demande de SAV de {chantier} (enregistrée le {date}) n\'est pas encore traitée.\n\n{message}'],
   ['nouveau_message', 'Nouveau message sur un chantier', 'oui', '', '0', '0', '', '',
     'Nouveau message : {chantier}',
     'Bonjour,\n\n{auteur} a écrit sur le chantier {chantier} :\n\n{message}', 'oui', 'non'],
@@ -215,7 +225,8 @@ const MODULES = {
   discussion: { nom: 'Discussion des chantiers', mails: ['nouveau_message'], actions: ['commentaire'] },
   documents: { nom: 'Documents des chantiers', mails: [], actions: [] },
   presences: { nom: 'Présences et trajets', mails: ['presence'], actions: ['enregistrerPointage', 'trajetsPdf'] },
-  conges: { nom: 'Congés et absences', mails: ['conge_demande', 'conge_reponse'], actions: ['demanderConge', 'deciderConge'] }
+  conges: { nom: 'Congés et absences', mails: ['conge_demande', 'conge_reponse'], actions: ['demanderConge', 'deciderConge'] },
+  sav: { nom: 'SAV', mails: ['sav_nouveau', 'sav_relance'], actions: ['savCreer', 'savModifier', 'savSupprimer', 'savLigne', 'savLigneSupprimer', 'savLien', 'savFichier'] }
 };
 
 function moduleActif_(cle, reg) {
@@ -237,7 +248,7 @@ function etapesAffichees_(reg) {
 }
 
 /** Mails envoyés sur le moment (pas d'heure ni de jours d'envoi) */
-const MAILS_IMMEDIATS = ['nouvelle_commande', 'reception_nc', 'pv_reserves', 'conge_demande', 'conge_reponse', 'agenda_modifie', 'nouveau_message'];
+const MAILS_IMMEDIATS = ['sav_nouveau', 'nouvelle_commande', 'reception_nc', 'pv_reserves', 'conge_demande', 'conge_reponse', 'agenda_modifie', 'nouveau_message'];
 
 /* ==================================================================
  * 2. INSTALLATION (à lancer une fois depuis l'éditeur)
@@ -320,7 +331,7 @@ function installer() {
 }
 
 /** Version de la structure du Google Sheets. À augmenter quand on ajoute des colonnes ou des mails. */
-const STRUCT_V = '13';
+const STRUCT_V = '14';
 
 /**
  * Met à jour le Google Sheets d'une installation existante (nouvelles colonnes, nouveaux mails),
@@ -423,8 +434,13 @@ function doPost(e) {
   try {
     const req = JSON.parse(e.postData.contents);
     miseAJourStructure_();
-    const user = verifierUtilisateur_(req.token);
-    out = { ok: true, data: router_(req.action, req.data || {}, user) };
+    if (String(req.action || '').indexOf('savClient') === 0) {
+      // Formulaire ouvert au client (sans connexion) : seulement ces deux actions, avec leurs propres contrôles
+      out = { ok: true, data: savPublic_(req.action, req.data || {}) };
+    } else {
+      const user = verifierUtilisateur_(req.token);
+      out = { ok: true, data: router_(req.action, req.data || {}, user) };
+    }
   } catch (err) {
     out = { ok: false, error: String(err && err.message ? err.message : err), code: (err && err.code) || '' };
   }
@@ -574,7 +590,7 @@ function deroger_(d) {
  *  - technicien : voir les chantiers (sans en créer), noter l'avancement, discuter, déposer des documents et photos,
  *    demander du matériel, réceptionner, PV, fin de chantier, et gérer SES présences, trajets et demandes de congé.
  */
-const ACTIONS_TECHNICIEN = ['avancement', 'commentaire', 'envoyerFichier', 'receptionCommande', 'enregistrerPV',
+const ACTIONS_TECHNICIEN = ['savCreer', 'savModifier', 'savLigne', 'savLigneSupprimer', 'avancement', 'commentaire', 'envoyerFichier', 'receptionCommande', 'enregistrerPV',
   'chantierTermine', 'demandeFactureInter', 'demanderMateriel', 'localiserChantier', 'enregistrerPointage',
   'demanderConge', 'annulerConge', 'modifierCommentaire', 'supprimerCommentaire',
   'enregistrerAppareil', 'supprimerAppareil', 'pushTest'];
@@ -585,7 +601,8 @@ function router_(action, d, user) {
     boot: function () { return boot_(user); },
     dossier: function () { return detailDossier_(d.id, user); },
     trajetsPdf: function () { return trajetsPdf_(d, user); },
-    chercherAgenda: function () { adminSeul_(user); return chercherAgenda_(d); }
+    chercherAgenda: function () { adminSeul_(user); return chercherAgenda_(d); },
+    savLien: function () { adminSeul_(user); return { url: savLienClient_(d.dossierId || '') }; }
   };
   const coupe = moduleCoupe_('actions', action);
   if (coupe) throw erreur_('La partie « ' + MODULES[coupe].nom + ' » est désactivée dans les réglages.');
@@ -621,6 +638,11 @@ function router_(action, d, user) {
     supprimerDocument: function () { return supprimerDocument_(d, user); },
     renommerDocument: function () { return renommerDocument_(d, user); },
     classerDocument: function () { return classerDocument_(d, user); },
+    savCreer: function () { return savCreer_(d, user); },
+    savModifier: function () { return savModifier_(d, user); },
+    savSupprimer: function () { adminSeul_(user); return savSupprimer_(d, user); },
+    savLigne: function () { return savLigne_(d, user); },
+    savLigneSupprimer: function () { return savLigneSupprimer_(d, user); },
     annulerReception: function () { return annulerReception_(d, user); },
     modifierFacture: function () { return modifierFacture_(d, user); },
     supprimerFacture: function () { return supprimerFacture_(d, user); },
@@ -718,7 +740,7 @@ function docsPartages_() {
 
 /** Un utilisateur voit-il ce document ? */
 function docVisible_(doc, user) {
-  return estAdmin_(user) || docsDe_(user).indexOf(doc.type) >= 0;
+  return estAdmin_(user) || doc.type === 'sav' || docsDe_(user).indexOf(doc.type) >= 0;
 }
 
 /**
@@ -776,6 +798,14 @@ function boot_(user) {
       return { email: u.email, nom: u.nom, role: u.role, actif: u.actif, telephone: u.telephone };
     }),
     dossiers: visibles,
+    // SAV : visibles par tous (les montants du matériel seulement par l'administrateur)
+    sav: all_('Sav'),
+    // Chantiers sur lesquels un SAV peut être signalé (devis validés), même clos : visibles par tous pour le choix du chantier
+    savChantiers: dossiers.filter(function (x) { return x.dateValidation && ['devis_a_faire', 'devis_envoye', 'refuse', 'ignore'].indexOf(x.etape) < 0; })
+      .sort(function (a, b) { return String(b.dateFinChantier || b.dateValidation) < String(a.dateFinChantier || a.dateValidation) ? -1 : 1; })
+      .map(function (x) { return { id: x.id, nom: x.chantier || x.client || x.titreRdv || 'Sans nom', client: x.client || '', lieu: x.lieu || '', etape: x.etape }; }),
+    savLignes: all_('SavLignes').map(function (l) { if (!admin) l.montant = ''; return l; }),
+    savDocs: all_('Documents').filter(function (x) { return x.type === 'sav'; }),
     commandes: all_('Commandes').filter(function (c) { return ids[c.dossierId]; }),
     factures: admin ? all_('Factures') : [],
     documents: all_('Documents').filter(function (x) { return ids[x.dossierId] && docVisible_(x, user); }),
@@ -965,6 +995,7 @@ function demanderMateriel_(d, user) {
 }
 
 function envoyerFichier_(d, user) {
+  if (d.type === 'sav') return savFichier_(d, user);
   const dos = dossierOuErreur_(d.dossierId);
   if (!d.base64) throw erreur_('Fichier vide.');
   const types = typesDocs_().map(function (t) { return t.cle; });
@@ -1004,6 +1035,210 @@ function envoyerFichier_(d, user) {
     notifierMessage_(dos, user, (d.texte ? d.texte + '\n' : '') + (image ? '📷 Une photo a été ajoutée.' : '📎 Document joint : ' + (d.nomFichier || d.nom || file.getName())));
   }
 }
+
+/* ==================================================================
+ * SAV : demandes d'intervention après la fin d'un chantier
+ * ================================================================== */
+
+const LIB_STATUT_SAV = { a_traiter: 'À traiter', planifie: 'Planifié', fait: 'Fait', refuse: 'Refusé / hors garantie' };
+const LIB_URGENCE_SAV = { bloquant: 'bloquant', genant: 'gênant', cosmetique: 'cosmétique' };
+
+/** Clé secrète du programme (créée au premier besoin) : sert à signer les liens donnés aux clients */
+function savJeton_(dossierId) {
+  const props = PropertiesService.getScriptProperties();
+  let secret = props.getProperty('SAV_SECRET');
+  if (!secret) { secret = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('SAV_SECRET', secret); }
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, dossierId + '|' + secret)).slice(0, 22);
+}
+
+/** Lien du formulaire client : un lien par chantier (chantier déjà connu), ou un lien unique sans dossierId */
+function savLienClient_(dossierId) {
+  const base = CONFIG.APP_URL + '/sav-client';
+  return dossierId ? base + '?c=' + encodeURIComponent(dossierId) + '&k=' + savJeton_(dossierId) : base;
+}
+
+function varsSav_(s) {
+  const dos = s.dossierId ? trouver_('Dossiers', 'id', s.dossierId) : null;
+  const v = dos ? varsDossier_(dos) : { entreprise: lireReglages_().entreprise || '', client: s.clientNom || '', chantier: s.clientNom || '', lieu: s.clientAdresse || '', _id: '' };
+  v.auteur = s.creePar || s.clientNom || '';
+  v.urgence = LIB_URGENCE_SAV[s.urgence] || s.urgence || '';
+  v.message = String(s.description || '').slice(0, 800);
+  v.date = formatFr_(jour_(s.creeLe || new Date()));
+  v.lien = CONFIG.APP_URL + '/?depuis=mail#/sav/' + s.id;
+  return v;
+}
+
+function savAlerter_(s) {
+  try { envoyerMaintenant_('sav_nouveau', varsSav_(s), s.dossierId || '', 'sav_nouveau|' + s.id); }
+  catch (e) { Logger.log('Alerte SAV : ' + e); }
+}
+
+function savCreer_(d, user) {
+  const description = String(d.description || '').trim();
+  if (!description) throw erreur_('Décrivez le problème, à la voix ou au clavier.');
+  const dos = d.dossierId ? dossierOuErreur_(d.dossierId) : null;
+  const clientNom = String(d.clientNom || (dos ? (dos.client || '') : '')).trim();
+  if (!dos && !clientNom) throw erreur_('Choisissez le chantier concerné, ou indiquez le nom du client.');
+  const id = nouvelId_('S');
+  const ligne = {
+    id: id, dossierId: dos ? dos.id : '', statut: 'a_traiter', urgence: LIB_URGENCE_SAV[d.urgence] ? d.urgence : 'genant', garantie: '',
+    description: description.slice(0, 3000), creePar: user.nom || user.email, creeEmail: user.email, creeLe: horodatage_(new Date()),
+    source: 'interne', clientNom: clientNom, clientTel: d.clientTel || '', clientEmail: '', clientAdresse: d.clientAdresse || (dos ? (dos.lieu || '') : ''),
+    datePrevue: '', responsable: '', dateFait: '', noteFin: '', majLe: horodatage_(new Date()), demo: dos ? dos.demo : ''
+  };
+  insert_('Sav', ligne);
+  if (dos) log_(dos.id, user, 'SAV enregistré', description.slice(0, 120));
+  savAlerter_(ligne);
+  return { savId: id };
+}
+
+function savModifier_(d, user) {
+  const s = trouver_('Sav', 'id', d.id);
+  if (!s) throw erreur_('SAV introuvable.');
+  const admin = estAdmin_(user);
+  const champs = admin ? ['statut', 'urgence', 'garantie', 'datePrevue', 'responsable', 'noteFin', 'description', 'dossierId', 'clientNom', 'clientTel', 'clientAdresse']
+    : ['statut', 'noteFin'];
+  const patch = {};
+  champs.forEach(function (k) { if (d[k] !== undefined) patch[k] = String(d[k]); });
+  if (patch.statut !== undefined && !LIB_STATUT_SAV[patch.statut]) throw erreur_('Statut inconnu.');
+  if (patch.urgence !== undefined && !LIB_URGENCE_SAV[patch.urgence]) throw erreur_('Urgence inconnue.');
+  if (patch.garantie !== undefined && ['', 'oui', 'non'].indexOf(patch.garantie) < 0) throw erreur_('Garantie : oui, non ou à voir.');
+  if (patch.dossierId) dossierOuErreur_(patch.dossierId);
+  if (patch.statut === 'fait' && s.statut !== 'fait') patch.dateFait = jour_(new Date());
+  if (patch.statut && patch.statut !== 'fait') patch.dateFait = '';
+  patch.majLe = horodatage_(new Date());
+  update_('Sav', 'id', s.id, patch);
+  const dossierLog = patch.dossierId || s.dossierId;
+  if (dossierLog) log_(dossierLog, user, 'SAV modifié', (patch.statut ? 'Statut : ' + LIB_STATUT_SAV[patch.statut] : Object.keys(patch).filter(function (k) { return k !== 'majLe'; }).join(', ')));
+}
+
+function savSupprimer_(d, user) {
+  const s = trouver_('Sav', 'id', d.id);
+  if (!s) return;
+  supprimerLignes_('SavLignes', function (l) { return l.savId === s.id; });
+  all_('Documents').filter(function (x) { return x.type === 'sav' && x.element === s.id; }).forEach(function (x) {
+    try { DriveApp.getFileById(x.fichier).setTrashed(true); } catch (e) { Logger.log('Corbeille SAV : ' + e); }
+    delete_('Documents', 'id', x.id);
+  });
+  delete_('Sav', 'id', s.id);
+  if (s.dossierId) log_(s.dossierId, user, 'SAV supprimé', String(s.description || '').slice(0, 80));
+}
+
+/** Heures passées ou matériel utilisé sur un SAV (le montant n'est saisi que par l'administrateur) */
+function savLigne_(d, user) {
+  const s = trouver_('Sav', 'id', d.savId);
+  if (!s) throw erreur_('SAV introuvable.');
+  const genre = d.genre === 'materiel' ? 'materiel' : 'temps';
+  const libelle = String(d.libelle || '').trim();
+  const l = {
+    id: nouvelId_('L'), savId: s.id, genre: genre, date: d.date ? jour_(String(d.date)) : jour_(new Date()),
+    email: user.email, qui: user.nom || user.email, libelle: libelle.slice(0, 200), heures: '', quantite: '', montant: '', creeLe: horodatage_(new Date())
+  };
+  if (genre === 'temps') {
+    const h = Number(String(d.heures || '').replace(',', '.'));
+    if (!(h > 0) || h > 24) throw erreur_('Indiquez un nombre d\'heures entre 0 et 24.');
+    l.heures = String(Math.round(h * 4) / 4);
+  } else {
+    if (!libelle) throw erreur_('Indiquez le matériel utilisé.');
+    l.quantite = String(d.quantite || '1').slice(0, 20);
+    if (estAdmin_(user) && d.montant !== undefined && d.montant !== '') {
+      const m = Number(String(d.montant).replace(',', '.'));
+      if (!(m >= 0)) throw erreur_('Montant incorrect.');
+      l.montant = String(Math.round(m * 100) / 100);
+    }
+  }
+  insert_('SavLignes', l);
+  if (s.dossierId) log_(s.dossierId, user, genre === 'temps' ? 'SAV : heures' : 'SAV : matériel', genre === 'temps' ? l.heures + ' h' : libelle);
+}
+
+function savLigneSupprimer_(d, user) {
+  const l = trouver_('SavLignes', 'id', d.id);
+  if (!l) return;
+  if (!estAdmin_(user) && l.email !== user.email) throw erreur_('Vous ne pouvez retirer que vos propres lignes.');
+  delete_('SavLignes', 'id', l.id);
+}
+
+/** Dossier Drive des fichiers d'un SAV : celui du chantier, ou un dossier « SAV » */
+function savDossierDrive_(s) {
+  const dos = s.dossierId ? trouver_('Dossiers', 'id', s.dossierId) : null;
+  if (dos) return dossierDrive_(dos);
+  const root = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('FOLDER_ID'));
+  const it = root.getFoldersByName('SAV sans chantier');
+  return it.hasNext() ? it.next() : root.createFolder('SAV sans chantier');
+}
+
+function savCreerFichier_(s, base64, mime, nom, auteur) {
+  const blob = Utilities.newBlob(Utilities.base64Decode(base64), mime || 'application/octet-stream', nom);
+  const file = savDossierDrive_(s).createFile(blob);
+  partagerParLien_(file);
+  insert_('Documents', {
+    id: nouvelId_('P'), dossierId: s.dossierId || '', type: 'sav', fichier: file.getId(), nom: nom, mime: mime || '',
+    date: horodatage_(new Date()), auteur: auteur, demo: s.demo || '', element: s.id
+  });
+}
+
+/** Photo ou message vocal ajouté à un SAV (depuis l'appli) */
+function savFichier_(d, user) {
+  const s = trouver_('Sav', 'id', d.savId);
+  if (!s) throw erreur_('SAV introuvable.');
+  if (!d.base64) throw erreur_('Fichier vide.');
+  savCreerFichier_(s, d.base64, d.mime, d.nomFichier || d.nom || 'fichier', user.nom || user.email);
+  if (s.dossierId) log_(s.dossierId, user, /^audio\//.test(d.mime || '') ? 'SAV : message vocal' : 'SAV : photo', d.nom || '');
+}
+
+/** Formulaire du client, sans connexion : ne fait que créer une demande (et lire le nom du chantier) */
+function savPublic_(action, d) {
+  const dos = d.c ? trouver_('Dossiers', 'id', d.c) : null;
+  const lienValide = !!dos && String(d.k || '') === savJeton_(dos.id);
+  if (d.c && !lienValide) throw erreur_('Ce lien n\'est plus valide. Demandez-en un nouveau à l\'entreprise.');
+  const reg = lireReglages_();
+  if (!moduleActif_('sav')) throw erreur_('Le formulaire n\'est pas disponible pour le moment.');
+  if (action === 'savClientInfo') {
+    return { entreprise: reg.entreprise || NOM_APPLI, chantier: dos ? (dos.chantier || dos.client || '') : '', lieu: dos ? (dos.lieu || '') : '', chantierConnu: !!dos };
+  }
+  if (action !== 'savClientEnvoi') throw erreur_('Action inconnue.');
+  // Pot de miel : un robot remplit ce champ caché
+  if (String(d.site || '').trim()) return { ok: true };
+  const description = String(d.description || '').trim();
+  const nom = String(d.nom || '').trim().slice(0, 100);
+  const tel = String(d.tel || '').trim().slice(0, 30);
+  const mail = String(d.email || '').trim().slice(0, 100);
+  if (description.length < 5) throw erreur_('Décrivez le problème en quelques mots.');
+  if (!nom) throw erreur_('Indiquez votre nom.');
+  if (!tel && !mail) throw erreur_('Indiquez un téléphone ou une adresse mail pour qu\'on puisse vous rappeler.');
+  if (!dos && !String(d.adresse || '').trim()) throw erreur_('Indiquez l\'adresse du chantier.');
+  // Limite de demandes par heure (anti-abus) : 30 en tout, 5 par chantier
+  const cache = CacheService.getScriptCache();
+  const ck = 'savrl_all', cd = 'savrl_' + (dos ? dos.id : 'libre');
+  const nAll = Number(cache.get(ck) || 0), nDos = Number(cache.get(cd) || 0);
+  if (nAll >= 30 || nDos >= 5) throw erreur_('Trop de demandes en peu de temps. Réessayez dans une heure ou appelez-nous.');
+  cache.put(ck, String(nAll + 1), 3600);
+  cache.put(cd, String(nDos + 1), 3600);
+  const photos = (d.photos || []).slice(0, 3);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  let s;
+  try {
+    const id = nouvelId_('S');
+    s = {
+      id: id, dossierId: dos ? dos.id : '', statut: 'a_traiter', urgence: LIB_URGENCE_SAV[d.urgence] ? d.urgence : 'genant', garantie: '',
+      description: description.slice(0, 3000), creePar: nom + ' (client)', creeEmail: '', creeLe: horodatage_(new Date()), source: 'client',
+      clientNom: nom, clientTel: tel, clientEmail: mail, clientAdresse: dos ? (dos.lieu || '') : String(d.adresse || '').trim().slice(0, 200),
+      datePrevue: '', responsable: '', dateFait: '', noteFin: '', majLe: horodatage_(new Date()), demo: dos ? dos.demo : ''
+    };
+    insert_('Sav', s);
+    photos.forEach(function (p, i) {
+      if (!p || !p.base64 || String(p.base64).length > 4 * 1024 * 1024) return;
+      savCreerFichier_(s, p.base64, 'image/jpeg', 'Photo client ' + (i + 1) + '.jpg', nom + ' (client)');
+    });
+    if (dos) log_(dos.id, { nom: nom + ' (client)' }, 'SAV signalé par le client', description.slice(0, 120));
+  } finally {
+    lock.releaseLock();
+  }
+  savAlerter_(s);
+  return { ok: true };
+}
+
 
 /** Le fichier s'ouvre avec son lien (sans compte particulier) ; le lien n'est donné que dans l'appli */
 function partagerParLien_(file) {
@@ -2502,7 +2737,13 @@ function remplir_(modele, vars) {
 function destinataires_(m, vars) {
   const reg = lireReglages_();
   if (reg.modeTest === 'oui') return reg.emailTest || Session.getEffectiveUser().getEmail();
-  const liste = String(m.destinataires || reg.emailContact || Session.getEffectiveUser().getEmail()).split(',');
+  let parDefaut = reg.emailContact;
+  // SAV : sans adresse précisée, tous les administrateurs actifs sont prévenus
+  if (m.cle && String(m.cle).indexOf('sav_') === 0) {
+    const admins = all_('Utilisateurs').filter(function (u) { return u.role === 'admin' && u.actif !== 'non'; }).map(function (u) { return u.email; });
+    if (admins.length) parDefaut = admins.join(',');
+  }
+  const liste = String(m.destinataires || parDefaut || Session.getEffectiveUser().getEmail()).split(',');
   if (m.copieTechniciens === 'oui' && vars && vars._techniciens) {
     String(vars._techniciens).split(',').forEach(function (t) { liste.push(t); });
   }
@@ -2631,6 +2872,12 @@ function elementsDus_(cle, today) {
     dossiers.forEach(function (d) {
       if (d.etape === 'devis_a_faire' && d.dateRdv && jour_(ajouterJours_(d.dateRdv, delai)) <= today) {
         out.push({ key: cle + '|' + d.id, vars: varsDossier_(d) });
+      }
+    });
+  } else if (cle === 'sav_relance') {
+    all_('Sav').forEach(function (s) {
+      if (s.statut === 'a_traiter' && s.creeLe && jour_(ajouterJours_(jour_(s.creeLe), delai)) <= today) {
+        out.push({ key: cle + '|' + s.id, vars: varsSav_(s) });
       }
     });
   } else if (cle === 'relance_client') {
