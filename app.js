@@ -2655,13 +2655,15 @@
   const euros = (x) => (Math.round(x * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
   const savDocsDe = (id) => (S.data.savDocs || []).filter((x) => x.element === id);
   const pillSav = (s) => '<span class="pill ' + SAV_COULEUR[s.statut] + '">' + esc(SAV_STATUT[s.statut] || s.statut) + '</span>' +
-    (s.urgence === 'bloquant' ? ' <span class="pill red">Bloquant</span>' : s.urgence === 'cosmetique' ? ' <span class="pill grey">Cosmétique</span>' : '');
+    (s.urgence === 'bloquant' ? ' <span class="pill red">Bloquant</span>' : s.urgence === 'cosmetique' ? ' <span class="pill grey">Cosmétique</span>' : '') +
+    (s.facturation === 'a_facturer' ? ' <span class="pill amber">À facturer</span>' : s.facturation === 'facture' ? ' <span class="pill green">Facturé</span>' : '');
 
   function vueSav() {
     const liste = (S.data.sav || []).slice();
     const filtre = S.savFiltre || 'a_traiter';
-    const cnt = (st) => liste.filter((s) => s.statut === st).length;
-    const vus = liste.filter((s) => filtre === 'tous' || s.statut === filtre)
+    const correspond = (s, k) => (k === 'a_facturer' ? s.facturation === 'a_facturer' : s.statut === k);
+    const cnt = (st) => liste.filter((s) => correspond(s, st)).length;
+    const vus = liste.filter((s) => filtre === 'tous' || correspond(s, filtre))
       .sort((a, b) => ((a.urgence === 'bloquant' ? 0 : 1) - (b.urgence === 'bloquant' ? 0 : 1)) || (a.creeLe < b.creeLe ? 1 : -1));
     const onglet = (k, lib) => '<button type="button" class="btn small' + (filtre === k ? ' primary' : '') + '" data-act="savFiltre" data-f="' + k + '">' + lib + (k === 'tous' ? '' : ' (' + cnt(k) + ')') + '</button>';
     const carte = (s) => '<a class="card sav-item" href="#/sav/' + s.id + '">' +
@@ -2691,7 +2693,7 @@
       'Ce lien unique sert aux autres cas : le client indique alors son nom et l\'adresse.</p>' +
       '<div class="actions"><button class="btn" data-act="savLienUnique">Copier le lien unique</button></div></div>' : '';
     return '<div class="page-head"><div><h1>SAV</h1><p>Demandes après chantier : à traiter, planifiées, faites.</p></div><div class="actions">' + boutonSav() + '</div></div>' +
-      '<div class="actions" style="margin-bottom:14px">' + onglet('a_traiter', 'À traiter') + onglet('planifie', 'Planifiés') + onglet('fait', 'Faits') + onglet('refuse', 'Refusés') + onglet('tous', 'Tous') + '</div>' +
+      '<div class="actions" style="margin-bottom:14px">' + onglet('a_traiter', 'À traiter') + onglet('planifie', 'Planifiés') + onglet('fait', 'Faits') + (estAdmin() ? onglet('a_facturer', 'À facturer') : '') + onglet('refuse', 'Refusés') + onglet('tous', 'Tous') + '</div>' +
       (vus.length ? '<div class="stack">' + vus.map(carte).join('') + '</div>' : '<div class="empty">Aucune demande ici.</div>') +
       '<div style="height:16px"></div>' + synthese + lienClient;
   }
@@ -2716,7 +2718,10 @@
     return '<a class="back" href="#/sav">← SAV</a>' +
       '<div class="page-head"><div><h1>' + esc(savTitre(s)) + '</h1><p>' + pillSav(s) + lienDos + '</p></div>' +
       '<div class="actions">' + statutBtn('planifie', 'Planifié') + statutBtn('fait', 'Marquer fait', 'green') + statutBtn('a_traiter', 'Rouvrir') +
-      (admin ? statutBtn('refuse', 'Refuser') + '<button class="btn small" data-act="savModifier" data-id="' + s.id + '">Modifier</button>' : '') + '</div></div>' +
+      (admin ? statutBtn('refuse', 'Refuser') +
+        (s.facturation === 'a_facturer' ? '<button class="btn small green" data-act="savFact" data-id="' + s.id + '" data-v="facture">Marquer facturé</button>'
+          : s.facturation === 'facture' ? '' : '<button class="btn small" data-act="savFact" data-id="' + s.id + '" data-v="a_facturer">À facturer</button>') +
+        '<button class="btn small" data-act="savModifier" data-id="' + s.id + '">Modifier</button>' : '') + '</div></div>' +
       '<div class="grid two"><div>' +
       '<div class="card"><h2>Demande</h2><p style="white-space:pre-line;margin-top:0">' + esc(s.description) + '</p>' +
       kv([
@@ -2736,6 +2741,7 @@
         ['Responsable', esc(respNom)],
         ['Intervention prévue', s.datePrevue ? fr(s.datePrevue, true) : ''],
         ['Fait le', s.dateFait ? fr(s.dateFait) : ''],
+        ['Facturation', s.facturation === 'a_facturer' ? 'À facturer' : s.facturation === 'facture' ? 'Facturé' : ''],
         ['Note', esc(s.noteFin || '')]
       ]) + '</div>' +
       '<div class="card"><h2>Heures passées <span class="pill grey">' + nb(savHeures(id)) + ' h</span></h2>' +
@@ -3670,6 +3676,7 @@
       catch (e) { p.etat = 'attente'; majChat(); throw e; }
     }),
     savNouveau: (el) => formSav(el && el.dataset ? el.dataset.id : ''),
+    savFact: (el) => essayer(async () => { await agir('savModifier', { id: el.dataset.id, facturation: el.dataset.v }, el.dataset.v === 'facture' ? 'Marqué facturé' : 'Marqué à facturer'); await afficher(); }),
     savFiltre: (el) => { S.savFiltre = el.dataset.f; afficher(); },
     savStatut: (el) => essayer(async () => { await agir('savModifier', { id: el.dataset.id, statut: el.dataset.statut }, 'Statut mis à jour'); await afficher(); }),
     savLienUnique: () => essayer(async () => { const r = await api('savLien', {}); await copierLien(r.url, 'Lien unique copié : envoyez-le au client'); }),
@@ -3706,6 +3713,7 @@
           champ('Garantie', '<select name="garantie">' + o('', s.garantie, 'À voir') + o('oui', s.garantie, 'Sous garantie') + o('non', s.garantie, 'Facturable') + '</select>') +
           champ('Responsable', '<select name="responsable">' + o('', s.responsable, '—') + techs.map((u) => o(u.email, s.responsable, esc(u.nom || u.email))).join('') + '</select>') +
           champ('Intervention prévue le', input('datePrevue', s.datePrevue || '', 'date')) +
+          champ('Facturation', '<select name="facturation">' + o('', s.facturation || '', 'Rien à facturer') + o('a_facturer', s.facturation, 'À facturer') + o('facture', s.facturation, 'Facturé') + '</select>') +
           champ('Note', '<textarea name="noteFin" rows="3">' + esc(s.noteFin || '') + '</textarea>') +
           champ('Description', '<textarea name="description" rows="4">' + esc(s.description || '') + '</textarea>'),
         valider: async (v) => { await agir('savModifier', Object.assign({ id: s.id }, v), 'SAV mis à jour'); }

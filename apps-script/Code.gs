@@ -73,7 +73,7 @@ const SCHEMA = {
   Appareils: ['id', 'email', 'jeton', 'appareil', 'creeLe', 'vuLe'],
   // SAV : une demande par ligne ; Lignes = heures passées et matériel utilisé (genre « temps » ou « materiel »)
   Sav: ['id', 'dossierId', 'statut', 'urgence', 'garantie', 'description', 'creePar', 'creeEmail', 'creeLe', 'source',
-    'clientNom', 'clientTel', 'clientEmail', 'clientAdresse', 'datePrevue', 'responsable', 'dateFait', 'noteFin', 'majLe', 'demo'],
+    'clientNom', 'clientTel', 'clientEmail', 'clientAdresse', 'datePrevue', 'responsable', 'dateFait', 'noteFin', 'majLe', 'demo', 'facturation'],
   SavLignes: ['id', 'savId', 'genre', 'date', 'email', 'qui', 'libelle', 'heures', 'quantite', 'montant', 'creeLe'],
   Reglages: ['cle', 'valeur'],
   // push : comment prévenir — vide ou « oui » = mail + notification, « non » = mail seul, « seule » = notification seule
@@ -1106,13 +1106,14 @@ function savModifier_(d, user) {
   const s = trouver_('Sav', 'id', d.id);
   if (!s) throw erreur_('SAV introuvable.');
   const admin = estAdmin_(user);
-  const champs = admin ? ['statut', 'urgence', 'garantie', 'datePrevue', 'responsable', 'noteFin', 'description', 'dossierId', 'clientNom', 'clientTel', 'clientAdresse']
+  const champs = admin ? ['statut', 'urgence', 'garantie', 'datePrevue', 'responsable', 'noteFin', 'description', 'dossierId', 'clientNom', 'clientTel', 'clientAdresse', 'facturation']
     : ['statut', 'noteFin'];
   const patch = {};
   champs.forEach(function (k) { if (d[k] !== undefined) patch[k] = String(d[k]); });
   if (patch.statut !== undefined && !LIB_STATUT_SAV[patch.statut]) throw erreur_('Statut inconnu.');
   if (patch.urgence !== undefined && !LIB_URGENCE_SAV[patch.urgence]) throw erreur_('Urgence inconnue.');
   if (patch.garantie !== undefined && ['', 'oui', 'non'].indexOf(patch.garantie) < 0) throw erreur_('Garantie : oui, non ou à voir.');
+  if (patch.facturation !== undefined && ['', 'a_facturer', 'facture'].indexOf(patch.facturation) < 0) throw erreur_('Facturation : à facturer, facturé ou vide.');
   if (patch.dossierId) dossierOuErreur_(patch.dossierId);
   if (patch.statut === 'fait' && s.statut !== 'fait') patch.dateFait = jour_(new Date());
   if (patch.statut && patch.statut !== 'fait') patch.dateFait = '';
@@ -1464,7 +1465,12 @@ const ASSISTANT_OUTILS = [
   { name: 'proposer_sav_modif', description: "PROPOSE de modifier une demande SAV existante (statut, urgence, garantie, date d'intervention, note, description). Utiliser l'identifiant donné par lister_sav. Validation obligatoire.",
     input_schema: { type: 'object', properties: { savId: { type: 'string' }, statut: { type: 'string', enum: ['a_traiter', 'planifie', 'fait', 'refuse'] },
       urgence: { type: 'string', enum: ['bloquant', 'genant', 'cosmetique'] }, garantie: { type: 'string', enum: ['oui', 'non', ''], description: "oui = sous garantie, non = facturable, vide = à voir" },
-      datePrevue: { type: 'string', description: 'AAAA-MM-JJ' }, noteFin: { type: 'string' }, description: { type: 'string' } }, required: ['savId'] } },
+      datePrevue: { type: 'string', description: 'AAAA-MM-JJ' }, noteFin: { type: 'string' }, description: { type: 'string' },
+      facturation: { type: 'string', enum: ['a_facturer', 'facture', ''], description: 'a_facturer = à facturer, facture = facturé, vide = rien à facturer' },
+      responsable: { type: 'string', description: 'Nom ou adresse mail du responsable (une personne de l\'équipe)' }, dossierId: { type: 'string', description: 'Rattacher au dossier' },
+      clientNom: { type: 'string' }, clientTel: { type: 'string' }, clientAdresse: { type: 'string' } }, required: ['savId'] } },
+  { name: 'proposer_sav_suppression', description: "PROPOSE de supprimer définitivement une demande SAV (avec ses heures, son matériel et ses photos). Validation obligatoire.",
+    input_schema: { type: 'object', properties: { savId: { type: 'string' } }, required: ['savId'] } },
   { name: 'proposer_sav_heures', description: "PROPOSE d'ajouter des heures passées sur une demande SAV (de 0,25 à 24 h). Validation obligatoire.",
     input_schema: { type: 'object', properties: { savId: { type: 'string' }, heures: { type: 'number' }, libelle: { type: 'string' }, date: { type: 'string', description: 'AAAA-MM-JJ, sinon aujourd\'hui' } }, required: ['savId', 'heures'] } },
   { name: 'proposer_sav_materiel', description: "PROPOSE d'ajouter du matériel utilisé sur une demande SAV. Validation obligatoire.",
@@ -1533,7 +1539,7 @@ function assistantExecuter_(nom, a) {
       const h = all_('SavLignes').filter(function (l) { return l.savId === s.id && l.genre === 'temps'; })
         .reduce(function (t, l) { return t + (Number(l.heures) || 0); }, 0);
       return { id: s.id, chantier: d ? (d.chantier || d.client) : (s.clientNom || ''), statut: s.statut, urgence: s.urgence, cree: s.creeLe,
-        description: String(s.description || '').slice(0, 200), heures: h };
+        description: String(s.description || '').slice(0, 200), heures: h, facturation: s.facturation || '', garantie: s.garantie || '', responsable: s.responsable || '', datePrevue: s.datePrevue || '' };
     });
   }
   return { erreur: 'Outil inconnu.' };
@@ -1557,11 +1563,12 @@ function assistantProposition_(nom, a) {
     const t = String(a.texte || '').trim(); if (!t) return { erreur: 'Texte vide.' };
     return { type: 'note', args: { dossierId: String(a.dossierId), texte: t.slice(0, 4000) }, resume: 'Enregistrer ce compte rendu dans les messages de ' + n + '.', apercu: t.slice(0, 600) };
   }
-  if (nom === 'proposer_sav_modif' || nom === 'proposer_sav_heures' || nom === 'proposer_sav_materiel') {
+  if (nom === 'proposer_sav_modif' || nom === 'proposer_sav_heures' || nom === 'proposer_sav_materiel' || nom === 'proposer_sav_suppression') {
     const sv = trouver_('Sav', 'id', String(a.savId || ''));
     if (!sv) return { erreur: 'SAV introuvable : cherche son identifiant avec lister_sav.' };
     const dd = sv.dossierId && trouver_('Dossiers', 'id', sv.dossierId);
     const qui = dd ? (dd.chantier || dd.client) : (sv.clientNom || 'sans nom');
+    if (nom === 'proposer_sav_suppression') return { type: 'sav_suppr', args: { savId: sv.id }, resume: 'SUPPRIMER définitivement le SAV de ' + qui + ' (avec ses heures, son matériel et ses photos).' };
     if (nom === 'proposer_sav_heures') {
       const h = Number(String(a.heures).replace(',', '.'));
       if (!(h > 0) || h > 24) return { erreur: 'Heures : entre 0 et 24.' };
@@ -1573,8 +1580,15 @@ function assistantProposition_(nom, a) {
         resume: 'Noter du matériel (' + String(a.libelle).trim() + ') sur le SAV de ' + qui + '.' };
     }
     const champs = {}, lib = [];
-    ['statut', 'urgence', 'garantie', 'datePrevue', 'noteFin', 'description'].forEach(function (k) {
-      if (a[k] !== undefined) { champs[k] = String(a[k]); lib.push(k === 'statut' ? 'statut « ' + (LIB_STATUT_SAV[a[k]] || a[k]) + ' »' : k === 'urgence' ? 'urgence ' + a[k] : k === 'garantie' ? 'garantie ' + (a[k] || 'à voir') : k === 'datePrevue' ? 'intervention le ' + a[k] : k === 'noteFin' ? 'note' : 'description'); }
+    if (a.responsable !== undefined) {
+      const r = String(a.responsable || '').toLowerCase().trim();
+      const u = !r ? null : all_('Utilisateurs').filter(function (x) { return x.actif !== 'non' && (x.email === r || String(x.nom || '').toLowerCase().indexOf(r) >= 0); })[0];
+      if (r && !u) return { erreur: 'Responsable introuvable : indiquez le nom ou le mail d\'une personne de l\'équipe.' };
+      champs.responsable = u ? u.email : ''; lib.push('responsable ' + (u ? (u.nom || u.email) : 'aucun'));
+    }
+    if (a.dossierId !== undefined && a.dossierId !== '' && !trouver_('Dossiers', 'id', String(a.dossierId))) return { erreur: 'Dossier introuvable.' };
+    ['statut', 'urgence', 'garantie', 'datePrevue', 'noteFin', 'description', 'facturation', 'dossierId', 'clientNom', 'clientTel', 'clientAdresse'].forEach(function (k) {
+      if (a[k] !== undefined) { champs[k] = String(a[k]); lib.push(k === 'statut' ? 'statut « ' + (LIB_STATUT_SAV[a[k]] || a[k]) + ' »' : k === 'urgence' ? 'urgence ' + a[k] : k === 'garantie' ? 'garantie ' + (a[k] || 'à voir') : k === 'datePrevue' ? 'intervention le ' + a[k] : k === 'noteFin' ? 'note' : k === 'facturation' ? (a[k] === 'a_facturer' ? 'À FACTURER' : a[k] === 'facture' ? 'facturé' : 'rien à facturer') : k === 'dossierId' ? 'rattaché au chantier ' + nomDossier(a[k]) : k === 'description' ? 'description' : 'coordonnées client'); }
     });
     if (!lib.length) return { erreur: 'Rien à modifier.' };
     if (champs.statut && !LIB_STATUT_SAV[champs.statut]) return { erreur: 'Statut inconnu.' };
@@ -1734,7 +1748,7 @@ function mcpAppel_(req) {
   const outil = String(req.outil || ''), a = req.args || {};
   const lectures = ['situation', 'chercher_dossiers', 'lire_dossier', 'lister_sav'];
   if (lectures.indexOf(outil) >= 0) return assistantExecuter_(outil, a);
-  const ecritures = { noter_avancement: 'proposer_avancement', changer_etape: 'proposer_etape', ajouter_note: 'proposer_note', creer_sav: 'proposer_sav', modifier_sav: 'proposer_sav_modif', ajouter_heures_sav: 'proposer_sav_heures', ajouter_materiel_sav: 'proposer_sav_materiel' };
+  const ecritures = { noter_avancement: 'proposer_avancement', changer_etape: 'proposer_etape', ajouter_note: 'proposer_note', creer_sav: 'proposer_sav', modifier_sav: 'proposer_sav_modif', supprimer_sav: 'proposer_sav_suppression', ajouter_heures_sav: 'proposer_sav_heures', ajouter_materiel_sav: 'proposer_sav_materiel' };
   if (!ecritures[outil]) throw erreur_('Outil inconnu.');
   const p = assistantProposition_(ecritures[outil], a);
   if (p.erreur) return { erreur: p.erreur };
@@ -1754,6 +1768,7 @@ function assistantAppliquer_(d, user) {
   }
   if (d.type === 'note') { commentaire_({ id: a.dossierId, texte: a.texte }, user); return { ok: true }; }
   if (d.type === 'sav_modif') { const p = Object.assign({}, a); p.id = a.savId; delete p.savId; savModifier_(p, user); return { ok: true }; }
+  if (d.type === 'sav_suppr') { savSupprimer_({ id: a.savId }, user); return { ok: true }; }
   if (d.type === 'sav_heures') { savLigne_({ savId: a.savId, genre: 'temps', heures: a.heures, libelle: a.libelle, date: a.date }, user); return { ok: true }; }
   if (d.type === 'sav_materiel') { savLigne_({ savId: a.savId, genre: 'materiel', libelle: a.libelle, quantite: a.quantite, montant: a.montant }, user); return { ok: true }; }
   if (d.type === 'sav') { return savCreer_({ dossierId: a.dossierId, clientNom: a.clientNom, description: a.description, urgence: a.urgence }, user); }
