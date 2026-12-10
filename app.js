@@ -1703,8 +1703,7 @@
         groupe(estAdmin() && email !== moi() ? 'Ses autres chantiers' : 'Mes autres chantiers', groupeMiens, sel, mots) +
         groupe('Autres chantiers', groupeAutres, sel, mots);
       return '<option value="">' + (mots && mots.length ? (corps ? 'Choisir parmi les chantiers trouvés…' : 'Aucun chantier trouvé') : 'Choisir un chantier…') + '</option>' + corps +
-        '<option value="__atelier"' + (sel === '__atelier' ? ' selected' : '') + '>Atelier (je travaille pour un chantier)</option>' +
-        '<option value="__depot"' + (sel === '__depot' ? ' selected' : '') + '>Dépôt (pas de trajet)</option>' +
+        '<option value="__atelier"' + (sel === '__atelier' ? ' selected' : '') + '>Atelier / dépôt (pas de zone)</option>' +
         '<option value="__autre"' + (sel === '__autre' ? ' selected' : '') + '>Autre lieu (fournisseur…)</option>';
     };
     S.optionsJournee = optionsChantier;
@@ -1714,17 +1713,16 @@
       groupeAgenda.map(enItem('Dans l\'agenda le ' + fr(date))),
       groupeMiens.map(enItem(estAdmin() && email !== moi() ? 'Ses autres chantiers' : 'Mes autres chantiers')),
       groupeAutres.map(enItem('Autres chantiers')),
-      [{ id: '__atelier', titre: 'Atelier', sous: 'Je travaille à l\'atelier pour un chantier', texte: '', toujours: true },
-        { id: '__depot', titre: 'Dépôt', sous: 'Pas de trajet ni de zone', texte: '', toujours: true },
+      [{ id: '__atelier', titre: 'Atelier / dépôt', sous: 'Pas de zone ni de trajet', texte: '', toujours: true },
         { id: '__autre', titre: 'Autre lieu (fournisseur…)', sous: 'Taper l\'adresse ensuite', texte: '', toujours: true }]);
-    const nomDe = (id) => { const d = id && id.indexOf('__') !== 0 && parId(id); return d ? nomChantier(d) : id === '__autre' ? 'Autre lieu (fournisseur…)' : id === '__atelier' ? 'Atelier' : id === '__depot' ? 'Dépôt' : ''; };
-    const valeurLieu = (l) => l.type === 'atelier' ? '__atelier' : l.type === 'depot' ? '__depot' : (l.dossierId || (l.libelle ? '__autre' : ''));
+    const nomDe = (id) => { const d = id && id.indexOf('__') !== 0 && parId(id); return d ? nomChantier(d) : id === '__autre' ? 'Autre lieu (fournisseur…)' : id === '__atelier' ? 'Atelier / dépôt' : ''; };
+    const valeurLieu = (l) => l.type === 'atelier' || l.type === 'depot' ? '__atelier' : (l.dossierId || (l.libelle ? '__autre' : ''));
     const ligneLieu = (l) => '<div class="lieu-ligne" data-lieu' + (l.lat && !l.dossierId ? ' data-lat="' + esc(l.lat) + '" data-lng="' + esc(l.lng) + '"' : '') + '>' +
       '<div><div class="loupe loupe-petite"><svg class="loupe-ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
       '<input type="search" name="lieu_q" placeholder="Taper le client, la commune… ou toucher pour la liste" aria-label="Chantier" autocomplete="off" value="' + esc(nomDe(valeurLieu(l))) + '"></div>' +
       '<select name="lieu_chantier" aria-label="Chantier" hidden>' + optionsChantier(valeurLieu(l)) + '</select>' +
       '<input type="text" name="lieu_adresse" placeholder="Adresse ou commune du lieu" value="' + esc(!l.dossierId && !l.type ? (l.libelle || '') : '') + '" style="margin-top:6px"' + (l.type || l.dossierId || !l.libelle ? ' hidden' : '') + '>' +
-      '<select name="lieu_pour" aria-label="Chantier pour lequel tu travailles" style="margin-top:6px"' + (l.type === 'atelier' ? '' : ' hidden') + '><option value="">Pour quel chantier travailles-tu ? *</option>' +
+      '<select name="lieu_pour" aria-label="Chantier pour lequel tu travailles" style="margin-top:6px"' + (l.type === 'atelier' || l.type === 'depot' ? '' : ' hidden') + '><option value="">Pour quel chantier travailles-tu ? (aucun en particulier)</option>' +
       chantiers.map((x) => '<option value="' + x.id + '"' + (l.type === 'atelier' && l.dossierId === x.id ? ' selected' : '') + '>' + esc(nomChantier(x)) + '</option>').join('') + '</select>' +
       '<div class="lieu-temps"><select name="lieu_temps" aria-label="Temps passé">' +
       [['journee', 'Toute la journée'], ['matin', 'Le matin'], ['apres_midi', 'L\'après-midi'], ['heures', 'Nombre d\'heures…']]
@@ -1860,12 +1858,7 @@
           const adr = l.querySelector('[name=lieu_adresse]').value.trim();
           const t = { temps: l.querySelector('[name=lieu_temps]').value, heures: l.querySelector('[name=lieu_heures]').value };
           if (t.temps === 'heures' && !(Number(String(t.heures).replace(',', '.')) > 0)) throw new Error('Indique le nombre d\'heures passées.');
-          if (v === '__depot') return Object.assign({ type: 'depot' }, t);
-          if (v === '__atelier') {
-            const pour = l.querySelector('[name=lieu_pour]').value;
-            if (!pour) throw new Error('Atelier : choisis le chantier pour lequel tu travailles.');
-            return Object.assign({ type: 'atelier', dossierId: pour }, t);
-          }
+          if (v === '__atelier') return Object.assign({ type: 'atelier', dossierId: l.querySelector('[name=lieu_pour]').value }, t);
           if (v && v !== '__autre') return Object.assign({ dossierId: v }, t);
           if (l.dataset.lat) return Object.assign({ libelle: adr || 'Position du téléphone', lat: l.dataset.lat, lng: l.dataset.lng }, t);
           if (adr) return Object.assign({ libelle: adr, adresse: adr }, t);

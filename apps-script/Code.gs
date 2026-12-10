@@ -3838,18 +3838,16 @@ function enregistrerPointage_(d, user) {
       // Temps passé sur ce lieu : journée, matin, après-midi ou nombre d'heures
       out.temps = ['journee', 'matin', 'apres_midi', 'heures'].indexOf(l.temps) >= 0 ? l.temps : 'journee';
       out.heures = String(heuresLieu_(out.temps, l.heures));
-      if (l.type === 'depot') {
-        // Dépôt : pas de zone, pas de trajet
-        out.type = 'depot'; out.libelle = 'Dépôt';
-        lieux.push(out);
-        return;
-      }
-      if (l.type === 'atelier') {
-        // Atelier : on travaille pour un chantier (heures comptées sur lui), sans zone ni trajet
+      if (l.type === 'atelier' || l.type === 'depot') {
+        // Atelier / dépôt : pas de zone ni de trajet ; on peut indiquer le chantier pour lequel on travaille (heures comptées sur lui)
         const pour = l.dossierId ? trouver_('Dossiers', 'id', l.dossierId) : null;
-        if (!pour) throw erreur_('Atelier : indiquez le chantier pour lequel vous travaillez.');
-        out.type = 'atelier'; out.dossierId = pour.id;
-        out.libelle = 'Atelier – ' + (pour.chantier || pour.client || pour.titreRdv || 'chantier');
+        out.type = 'atelier';
+        if (pour) {
+          out.dossierId = pour.id;
+          out.libelle = 'Atelier / dépôt – ' + (pour.chantier || pour.client || pour.titreRdv || 'chantier');
+        } else {
+          out.libelle = 'Atelier / dépôt';
+        }
         lieux.push(out);
         return;
       }
