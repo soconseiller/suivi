@@ -6,7 +6,7 @@
  */
 const VERSION_CACHE = 'eh-2026-12-01-10';
 // Le site enlève « .html » des adresses (réglage cleanUrls de Vercel) : on demande donc « / » et « /hors-ligne »
-const FICHIERS = ['/', '/app.js', '/styles.css', '/config.js', '/logo.png', '/favicon.svg',
+const FICHIERS = ['/', '/app.js', '/styles.css', '/config.js', '/theme.js', '/logo.png', '/favicon.svg',
   '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/manifest.json', '/hors-ligne'];
 
 /* ---------- Notifications (Firebase) ---------- */

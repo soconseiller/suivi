@@ -453,6 +453,13 @@
     };
   }
 
+  /** Clair, sombre ou comme le téléphone (gardé sur cet appareil) */
+  function choixTheme() {
+    const t = self.APPLI_THEME ? self.APPLI_THEME.choix() : 'clair';
+    return '<div class="theme-choix" role="group" aria-label="Thème de l\'appli">' +
+      [['clair', '☀️ Clair'], ['sombre', '🌙 Sombre'], ['auto', 'Auto']].map((x) => '<button type="button" data-act="theme" data-t="' + x[0] + '" aria-pressed="' + (t === x[0]) + '"' + (x[0] === 'auto' ? ' title="Comme le réglage du téléphone"' : '') + '>' + x[1] + '</button>').join('') + '</div>';
+  }
+
   function dessinerMenu(route) {
     majPastilleIcone();
     const c = compteurs();
@@ -461,7 +468,7 @@
       (n ? '<span class="badge' + (late ? ' late' : '') + '">' + n + '</span>' : '') + '</a>';
     const u = S.data.user;
     const vp = S.data.versionProgramme || 'ancienne';
-    const pied = '<div class="nav-user">' + esc(u.nom || u.email) + '<br><button type="button" data-act="logout">Se déconnecter</button>' +
+    const pied = '<div class="nav-user">' + esc(u.nom || u.email) + '<br><button type="button" data-act="logout">Se déconnecter</button>' + choixTheme() +
       '<div style="margin-top:10px;font-size:11px;opacity:.6">par So Conseiller</div>' +
       '<div style="margin-top:4px;font-size:11px;opacity:.6' + (vp !== VERSION_ECRANS ? ';color:#FFB27A;opacity:1' : '') + '">Écrans ' + VERSION_ECRANS + '<br>Programme ' + esc(vp) +
       (vp !== VERSION_ECRANS ? '<br>⚠ versions différentes' : '') + '</div></div>';
@@ -4046,6 +4053,7 @@
     ignorer: (el) => FORMS.confirmer('Ignorer ce rendez-vous ?', 'Il ne sera plus proposé dans les devis à faire. Vous le retrouverez dans les archives.', 'Ignorer',
       () => agir('ignorer', { id: el.dataset.id }, 'Rendez-vous ignoré')),
     reponse: (el) => FORMS.reponse(el.dataset.id),
+    theme: (el) => { if (self.APPLI_THEME) self.APPLI_THEME.changer(el.dataset.t); dessinerMenu('#/' + (location.hash.replace(/^#\/?/, '').split('/')[0] || '')); },
     dvPeriode: (el) => { S.dvPeriode = el.dataset.p; afficher(); },
     commande: (el) => FORMS.commande(el.dataset.id, el.dataset.cmd),
     commandesMulti: (el) => FORMS.commandes(el.dataset.id),
