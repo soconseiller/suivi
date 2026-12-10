@@ -109,6 +109,8 @@ const ETAPES = {
 
 const REGLAGES_DEFAUT = {
   entreprise: 'Elec Habitat',
+  // Coordonnées imprimées sur le PV de réception (l'adresse est celle de l'atelier ; à défaut, le point de départ des trajets)
+  entrepriseAdresse: '', entrepriseTel: '', entrepriseMail: '', entrepriseSite: '', entrepriseSiret: '',
   // Modules de l'appli : « non » = la partie est coupée (menus, écrans, boutons et mails), les données restent
   mod_materiel: 'oui', mod_pv: 'oui', mod_discussion: 'oui', mod_documents: 'oui', mod_presences: 'oui', mod_conges: 'oui',
   motsCles: 'devis',
@@ -189,6 +191,9 @@ const MAILS_DEFAUT = [
   ['pv_reserves', 'PV avec réserves', 'oui', '', '0', '0', '', '',
     'Réserves sur le chantier : {chantier}',
     'Bonjour,\n\nLe client {client} a signé le PV de réception du chantier {chantier} avec des réserves :\n\n{reserves}\n\nLe PV et les photos sont joints à ce mail.', 'oui'],
+  ['pv_signe', 'PV de réception signé', 'oui', '', '0', '0', '', '',
+    'PV de réception signé : {chantier}',
+    'Bonjour,\n\nLe client {client} a signé le PV de réception du chantier {chantier} ({pv}), sur place avec {signe_par}.\n\n{reserves}\n\nLe PV est joint à ce mail.'],
   ['facture_inter', 'Facture intermédiaire', 'oui', '', '0', '2', JOURS_OUVRES, '8',
     'Facture intermédiaire à faire : {chantier} ({pourcentage} %)',
     'Bonjour,\n\nUne facture intermédiaire de {pourcentage} % est demandée pour le chantier {chantier} ({client}).\n\n{commentaire}'],
@@ -231,7 +236,7 @@ const MAILS_DEFAUT = [
 const MODULES = {
   materiel: { nom: 'Commande de matériel', mails: ['commande_materiel', 'materiel_demande', 'livraison', 'reception', 'reception_nc'],
     actions: ['ajouterCommande', 'ajouterCommandes', 'modifierCommande', 'demanderMateriel', 'receptionCommande', 'annulerReception'] },
-  pv: { nom: 'PV de réception', mails: ['pv_reserves'], actions: ['enregistrerPV', 'pvSigne'] },
+  pv: { nom: 'PV de réception', mails: ['pv_signe', 'pv_reserves'], actions: ['enregistrerPV', 'pvSigne'] },
   discussion: { nom: 'Discussion des chantiers', mails: ['nouveau_message'], actions: ['commentaire'] },
   documents: { nom: 'Documents des chantiers', mails: [], actions: [] },
   presences: { nom: 'Présences et trajets', mails: ['presence'], actions: ['enregistrerPointage', 'trajetsPdf'] },
@@ -258,7 +263,7 @@ function etapesAffichees_(reg) {
 }
 
 /** Mails envoyés sur le moment (pas d'heure ni de jours d'envoi) */
-const MAILS_IMMEDIATS = ['ts_demande', 'sav_nouveau', 'nouvelle_commande', 'reception_nc', 'pv_reserves', 'conge_demande', 'conge_reponse', 'agenda_modifie', 'nouveau_message'];
+const MAILS_IMMEDIATS = ['pv_signe', 'ts_demande', 'sav_nouveau', 'nouvelle_commande', 'reception_nc', 'pv_reserves', 'conge_demande', 'conge_reponse', 'agenda_modifie', 'nouveau_message'];
 
 /* ==================================================================
  * 2. INSTALLATION (à lancer une fois depuis l'éditeur)
@@ -1973,7 +1978,7 @@ function annulerReception_(d, user) {
  * 4 quater. PV DE RÉCEPTION DU CHANTIER
  * ================================================================== */
 
-const LIB_PV = { '': 'pas encore de PV', sans_reserves: 'sans réserves', avec_reserves: 'avec réserves' };
+const LIB_PV = { '': 'pas encore de PV', sans_reserves: 'sans réserves', avec_reserves: 'avec réserves', refusee: 'réception refusée' };
 
 /** Documents du PV (et photos des réserves) d'un dossier */
 function documentsPV_(dossierId) {
@@ -1992,7 +1997,7 @@ function enregistrerPV_(d, user) {
   majDossier_(dos.id, { pvStatut: statut, pvReserves: statut === 'avec_reserves' ? reserves : '', pvDate: jour_(new Date()) });
   log_(dos.id, user, 'PV de réception ' + LIB_PV[statut], reserves);
   if (statut === 'avec_reserves' && reserves) rafDepuisReserves_(dos, reserves, user);
-  if (statut === 'avec_reserves') {
+  if (statut === 'avec_reserves' && !d.sansMail) {
     const vars = varsDossier_(trouver_('Dossiers', 'id', dos.id));
     envoyerMaintenant_('pv_reserves', vars, dos.id);
   }
@@ -2114,9 +2119,12 @@ function pvSigne_(d, user) {
   const dos = dossierOuErreur_(d.id);
   if (!estAdmin_(user) && !estChantier_(dos)) throw erreur_('Ce dossier n\'est pas encore un chantier.');
   const statut = String(d.pvStatut || '');
-  if (['sans_reserves', 'avec_reserves'].indexOf(statut) < 0) throw erreur_('Indiquez si le PV est sans réserves ou avec réserves.');
+  if (['sans_reserves', 'avec_reserves', 'refusee'].indexOf(statut) < 0) throw erreur_('Indiquez si la réception est prononcée sans réserve, avec réserves ou refusée.');
   const reserves = String(d.reserves || '').trim();
   if (statut === 'avec_reserves' && !reserves) throw erreur_('Écrivez les réserves du client.');
+  const motifs = String(d.motifs || '').trim();
+  if (statut === 'refusee' && !motifs) throw erreur_('Écrivez les motifs du refus.');
+  const delai = String(d.delai || '').trim();
   const clientNom = String(d.clientNom || '').trim();
   if (!clientNom) throw erreur_('Indiquez le nom de la personne qui signe.');
   const png = function (x) { const m = /^data:image\/png;base64,([A-Za-z0-9+\/=]+)$/.exec(String(x || '')); return m ? m[1] : ''; };
@@ -2124,30 +2132,13 @@ function pvSigne_(d, user) {
   if (!sigClient) throw erreur_('La signature du client est nécessaire.');
   const sigTech = png(d.signatureTech);
   if (sigClient.length > 400000 || sigTech.length > 400000) throw erreur_('Signature trop lourde, recommencez.');
-  const reg = lireReglages_();
-  const e = function (t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
   const aujourdhui = jour_(new Date());
-  const html = '<html><head><meta charset="utf-8"><style>' +
-    'body{font-family:Arial,sans-serif;font-size:12px;color:#222;margin:0}h1{font-size:19px;margin:0 0 4px}h2{font-size:13px;margin:18px 0 6px;border-bottom:1px solid #999;padding-bottom:3px}' +
-    '.bandeau{border-bottom:3px solid #c05621;padding-bottom:8px;margin-bottom:14px}td{padding:4px 8px 4px 0;vertical-align:top}.sig{width:46%;display:inline-block;vertical-align:top;margin-right:3%}' +
-    '.sig img{height:90px;border:1px solid #bbb;width:100%}.cadre{border:1px solid #888;padding:8px;margin:6px 0}' +
-    '</style></head><body>' +
-    '<div class="bandeau"><h1>Procès-verbal de réception des travaux</h1><div>' + e(reg.entreprise || NOM_APPLI) + '</div></div>' +
-    '<table><tr><td><b>Chantier</b></td><td>' + e(dos.chantier || dos.client || '') + '</td></tr>' +
-    '<tr><td><b>Client (maître d\'ouvrage)</b></td><td>' + e(dos.client || '') + '</td></tr>' +
-    (dos.lieu ? '<tr><td><b>Adresse</b></td><td>' + e(dos.lieu) + '</td></tr>' : '') +
-    (dos.numCommande ? '<tr><td><b>N° de commande</b></td><td>' + e(dos.numCommande) + '</td></tr>' : '') +
-    (dos.numDevis ? '<tr><td><b>N° de devis</b></td><td>' + e(dos.numDevis) + '</td></tr>' : '') +
-    '<tr><td><b>Date de la réception</b></td><td>' + formatFr_(aujourdhui) + '</td></tr></table>' +
-    '<h2>Déclaration</h2>' +
-    '<p>Je soussigné(e) <b>' + e(clientNom) + '</b>, maître d\'ouvrage, déclare avoir examiné les travaux réalisés par ' + e(reg.entreprise || NOM_APPLI) + ' et les <b>' +
-    (statut === 'sans_reserves' ? 'réceptionner sans réserve' : 'réceptionner avec les réserves suivantes') + '</b>.</p>' +
-    (statut === 'avec_reserves' ? '<div class="cadre">' + e(reserves).replace(/\n/g, '<br>') + '</div><p>L\'entreprise s\'engage à lever ces réserves. Ce procès-verbal ne vaut pas quitus tant qu\'elles ne sont pas levées.</p>' : '') +
-    '<h2>Signatures</h2><div>' +
-    '<div class="sig"><div><b>Le maître d\'ouvrage</b> : ' + e(clientNom) + '</div><img src="data:image/png;base64,' + sigClient + '"></div>' +
-    '<div class="sig"><div><b>Pour l\'entreprise</b> : ' + e(user.nom || user.email) + '</div>' + (sigTech ? '<img src="data:image/png;base64,' + sigTech + '">' : '<div style="height:90px;border:1px solid #bbb"></div>') + '</div></div>' +
-    '<p style="margin-top:16px;color:#666;font-size:10px">Document établi et signé sur place avec l\'appli ' + e(reg.entreprise || NOM_APPLI) + ', le ' + formatFr_(aujourdhui) + '.</p>' +
-    '</body></html>';
+  const html = htmlPV_({
+    dos: dos, statut: statut, reserves: reserves, motifs: motifs, delai: delai, clientNom: clientNom,
+    travaux: String(d.travaux || '').trim() || dos.chantier || dos.client || '',
+    lieuFait: String(d.lieuFait || '').trim(), representant: String(d.representant || '').trim() || user.nom || user.email,
+    date: aujourdhui, sigClient: sigClient, sigTech: sigTech
+  });
   const nom = 'PV de réception ' + (dos.chantier || dos.client || 'chantier') + ' ' + aujourdhui + '.pdf';
   const pdf = Utilities.newBlob(html, 'text/html', 'pv.html').getAs('application/pdf').setName(nom);
   const fichier = dossierDrive_(dos).createFile(pdf);
@@ -2156,9 +2147,78 @@ function pvSigne_(d, user) {
     id: nouvelId_('P'), dossierId: dos.id, type: 'pv', fichier: fichier.getId(), nom: nom, mime: 'application/pdf',
     date: horodatage_(new Date()), auteur: user.nom || user.email, demo: dos.demo
   });
-  majDossier_(dos.id, { pvClient: clientNom });
-  log_(dos.id, user, 'PV signé par le client sur place', clientNom);
-  enregistrerPV_({ id: dos.id, pvStatut: statut, reserves: reserves }, user);
+  log_(dos.id, user, 'PV de réception signé par le client sur place (' + (statut === 'refusee' ? 'réception refusée' : LIB_PV[statut]) + ')', clientNom);
+  if (statut !== 'refusee') {
+    majDossier_(dos.id, { pvClient: clientNom });
+    enregistrerPV_({ id: dos.id, pvStatut: statut, reserves: reserves, sansMail: true }, user);
+  }
+  // Mail à Stéphane (adresse « contact » des réglages, ou celle choisie dans Réglages > Mails), PV en pièce jointe
+  const vars = varsDossier_(trouver_('Dossiers', 'id', dos.id));
+  vars.pv = statut === 'refusee' ? 'réception refusée' : LIB_PV[statut];
+  vars.reserves = statut === 'avec_reserves' ? 'Réserves :\n' + reserves + (delai ? '\n\nDélai pour les lever : ' + delai : '')
+    : statut === 'refusee' ? 'Motifs du refus :\n' + motifs : '';
+  vars.signe_par = user.nom || user.email;
+  envoyerMaintenant_('pv_signe', vars, dos.id);
+}
+
+/** Image du logo de l'entreprise, prête à être glissée dans une page (adresse de données), ou '' */
+function logoDataUri_() {
+  try {
+    const b = UrlFetchApp.fetch(CONFIG.APP_URL + '/logo.png', { muteHttpExceptions: true });
+    if (b.getResponseCode() !== 200) return '';
+    return 'data:image/png;base64,' + Utilities.base64Encode(b.getContent());
+  } catch (e) { Logger.log('Logo : ' + e); return ''; }
+}
+
+/** Page du PV de réception, sur le modèle de la fiche PROFEEL (page 1) : cases cochées, signatures, coordonnées de l'entreprise */
+function htmlPV_(p) {
+  const reg = lireReglages_();
+  const val = function (k) { return reg[k] !== undefined && reg[k] !== '' ? reg[k] : REGLAGES_DEFAUT[k]; };
+  const e = function (t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>'); };
+  const dos = p.dos;
+  const nomEnt = val('entreprise') || NOM_APPLI;
+  const adresse = val('entrepriseAdresse') || reg.departAdresse || '';
+  const logo = logoDataUri_();
+  const case_ = function (on) {
+    return '<span style="display:inline-block;width:11px;height:11px;border:1.5px solid #2b6f9e;background:#fff;text-align:center;font-size:10px;line-height:11px;font-weight:bold;color:#111">' + (on ? 'X' : '&nbsp;') + '</span>&nbsp; ';
+  };
+  const ligne = function (txt) { return '<span style="border-bottom:1px dotted #777;padding:0 4px">' + (txt ? e(txt) : '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;') + '</span>'; };
+  return '<html><head><meta charset="utf-8"><style>' +
+    'body{font-family:Arial,sans-serif;font-size:11.5px;color:#222;margin:0}' +
+    'h1{font-size:26px;font-weight:normal;margin:26px 0 14px;letter-spacing:.5px}' +
+    '.coord td{padding:1px 8px 1px 0;font-size:11px}' +
+    '.panneau{background:#eaf1f6;padding:22px 26px}.panneau p{margin:7px 0;line-height:1.7}' +
+    '.sig{width:47%;display:inline-block;vertical-align:top;margin-right:3%}.sig img,.sig .vide{height:80px;width:100%;background:#fff;border:0}' +
+    '.petit{font-size:9.5px;color:#666}' +
+    '</style></head><body>' +
+    '<table width="100%"><tr><td valign="top"><div class="coord"><b>ENTREPRISE</b><br><b>' + e(nomEnt) + '</b><br>' +
+    (adresse ? 'Adresse : ' + e(adresse) + '<br>' : '') +
+    'Tél. : ' + e(val('entrepriseTel')) + ' &nbsp;/ Mail : ' + e(val('entrepriseMail')) + '<br>' +
+    (val('entrepriseSite') ? 'Site internet : ' + e(val('entrepriseSite')) + '<br>' : '') +
+    (val('entrepriseSiret') ? 'SIRET : ' + e(val('entrepriseSiret')) : '') + '</div></td>' +
+    '<td align="right" valign="top">' + (logo ? '<img src="' + logo + '" width="170">' : '') + '</td></tr></table>' +
+    '<h1>PROCÈS-VERBAL DE RÉCEPTION</h1>' +
+    '<div class="panneau">' +
+    '<p>Je soussigné, Monsieur/Madame ' + ligne(p.clientNom) + '<br>agissant en qualité de Maître d\'ouvrage (client),<br>' +
+    'après avoir procédé à la visite des travaux exécutés par l\'entreprise ' + ligne(nomEnt) + '<br>' +
+    '<b>au titre du marché</b> faisant objet du devis n° ' + ligne(dos.numDevis || '') + ' en date du ' + ligne(dos.dateDevis ? formatFr_(dos.dateDevis) : '') + '<br>' +
+    '<b>relatif à des travaux</b> de ' + ligne(p.travaux) + '<br>' +
+    '<b>à l\'adresse</b> ' + ligne(dos.lieu || '') + '<br>' +
+    'en présence du représentant de l\'entreprise : ' + ligne(p.representant) + '</p>' +
+    '<p><b>déclare que :</b> <span class="petit">(cocher la mention utile)</span><br>' +
+    '&nbsp;&nbsp;&nbsp;' + case_(p.statut === 'sans_reserves') + 'La réception est prononcée sans réserve.<br>' +
+    '&nbsp;&nbsp;&nbsp;' + case_(p.statut === 'avec_reserves') + 'La réception est prononcée avec réserves mentionnées dans l\'état ci-dessous.</p>' +
+    '<p>L\'entreprise lèvera ces réserves dans un délai de : <span class="petit">(inscrire le délai ainsi négocié)</span> ' + (p.statut === 'avec_reserves' ? ligne(p.delai) : '') + '</p>' +
+    (p.statut === 'avec_reserves' ? '<div style="background:#fff;padding:8px 10px;margin:4px 0 8px"><b>Réserves du client :</b><br>' + e(p.reserves) + '</div>' : '') +
+    '<p>' + case_(p.statut === 'refusee') + 'La réception est refusée – différée pour les motifs suivants</p>' +
+    (p.statut === 'refusee' ? '<div style="background:#fff;padding:8px 10px;margin:4px 0 8px">' + e(p.motifs) + '</div>' : '<div style="height:60px">&nbsp;</div>') +
+    '<p>Fait à (lieu) : ' + ligne(p.lieuFait) + ' &nbsp;&nbsp;&nbsp; Le (date) : ' + ligne(formatFr_(p.date)) + '</p>' +
+    '<p><b>Signatures</b></p><div>' +
+    '<div class="sig">Le maître d\'ouvrage (client)<br>' + e(p.clientNom) + '<br><img src="data:image/png;base64,' + p.sigClient + '"></div>' +
+    '<div class="sig">L\'entreprise<br>' + e(p.representant) + '<br>' + (p.sigTech ? '<img src="data:image/png;base64,' + p.sigTech + '">' : '<div class="vide">&nbsp;</div>') + '</div>' +
+    '</div></div>' +
+    '<p class="petit" style="margin-top:10px">Procès-verbal établi et signé sur place avec l\'appli ' + e(nomEnt) + ', le ' + formatFr_(p.date) + '. Modèle d\'après la fiche de réception PROFEEL.</p>' +
+    '</body></html>';
 }
 
 /** Renomme un document (dans l'appli et dans Google Drive, en gardant l'extension du fichier) */
@@ -3372,7 +3432,7 @@ function envoyer_(m, vars, cleRelance) {
   let sujet = remplir_(m.objet, vars);
   if (reg.modeTest === 'oui') sujet = '[TEST] ' + sujet;
   const corps = remplir_(m.texte, vars);
-  const pieces = (['a_facturer', 'pv_reserves'].indexOf(m.cle) >= 0 && vars._id) ? piecesPV_(vars._id) : { blobs: [], liens: [] };
+  const pieces = (['a_facturer', 'pv_reserves', 'pv_signe'].indexOf(m.cle) >= 0 && vars._id) ? piecesPV_(vars._id) : { blobs: [], liens: [] };
   const docsHtml = pieces.liens.length
     ? '<p style="margin-top:16px"><strong>Documents du PV</strong><br>' + pieces.liens.map(function (x) {
       return '<a href="' + x.lien + '" style="color:#222468">' + echapper_(x.nom) + '</a>';

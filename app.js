@@ -61,7 +61,7 @@
   ];
   const MAILS_MODULE = {
     commande_materiel: 'materiel', materiel_demande: 'materiel', livraison: 'materiel', reception: 'materiel', reception_nc: 'materiel',
-    pv_reserves: 'pv', nouveau_message: 'discussion', presence: 'presences', conge_demande: 'conges', conge_reponse: 'conges', sav_nouveau: 'sav', sav_relance: 'sav'
+    pv_signe: 'pv', pv_reserves: 'pv', nouveau_message: 'discussion', presence: 'presences', conge_demande: 'conges', conge_reponse: 'conges', sav_nouveau: 'sav', sav_relance: 'sav'
   };
   /** Le module est-il actif ? (actif par défaut) */
   const mod = (cle) => !S.data || !S.data.reglages || S.data.reglages['mod_' + cle] !== 'non';
@@ -2164,9 +2164,10 @@
     conge_demande: 'Envoyé tout de suite quand un technicien demande une absence.',
     conge_reponse: 'Envoyé au technicien quand sa demande est acceptée ou refusée. La phrase sur le solde CI BTP peut être ajoutée avec {phrase_conges}.',
     nouveau_message: 'Envoyé quand quelqu\'un écrit, envoie une photo ou un document dans la discussion d\'un chantier. Les administrateurs sont toujours prévenus ; cochez la case du bas pour prévenir aussi les techniciens du chantier et ceux qui ont déjà participé à la discussion. L\'auteur du message ne reçoit rien, et chacun reçoit au plus un mail par chantier toutes les 15 minutes (la pastille de l\'appli compte tous les messages).',
+    pv_signe: 'Envoyé tout de suite quand le client a signé le PV de réception sur l\'écran du technicien. Le PV est joint. Sans adresse précisée, il part à l\'adresse de contact.',
     agenda_modifie: 'Envoyé quand une intervention a été déplacée ou supprimée directement dans Google Agenda (l\'appli se met à jour toute seule).'
   };
-  const MAILS_IMMEDIATS = ['nouvelle_commande', 'reception_nc', 'pv_reserves', 'conge_demande', 'conge_reponse', 'agenda_modifie', 'nouveau_message'];
+  const MAILS_IMMEDIATS = ['pv_signe', 'ts_demande', 'sav_nouveau', 'nouvelle_commande', 'reception_nc', 'pv_reserves', 'conge_demande', 'conge_reponse', 'agenda_modifie', 'nouveau_message'];
   const MAILS_VERS_TECHNICIEN = ['presence', 'conge_reponse'];
   const LETTRES = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 
@@ -2293,7 +2294,7 @@
       '<div class="card"><h2>Mails, notifications et SMS</h2>' +
       '<div class="help">Dans l\'objet et le texte, ces mots entre accolades sont remplacés automatiquement : ' +
       ['client', 'numero_devis', 'date_rdv', 'numero_commande', 'date_validation', 'chantier', 'lieu', 'zone', 'fournisseur', 'date_livraison', 'quand', 'reception', 'receptionne_par', 'numero_bl',
-        'pv', 'reserves', 'avancement', 'pourcentage', 'commentaire', 'prochaine_relance', 'demande_par', 'liste_materiel', 'description_ts', 'estimation_ts', 'prenom', 'date', 'technicien', 'motif', 'periode',
+        'pv', 'reserves', 'avancement', 'pourcentage', 'commentaire', 'prochaine_relance', 'demande_par', 'liste_materiel', 'description_ts', 'estimation_ts', 'signe_par', 'prenom', 'date', 'technicien', 'motif', 'periode',
         'decision', 'reponse', 'phrase_conges', 'changement', 'auteur', 'message', 'urgence', 'entreprise']
         .map((x) => '<code>{' + x + '}</code>').join(' ') + '. Un bouton vers l\'appli est ajouté en bas de chaque mail.</div>' +
       mails + '<button class="btn primary" data-act="saveMails" style="margin-top:6px">Enregistrer les mails</button></div>' +
@@ -3208,24 +3209,39 @@
         }
       });
     },
-    /** PV de réception fait sur place : le client signe sur l'écran, un PDF est rangé dans les documents */
+    /** PV de réception fait sur place (modèle PROFEEL, page 1) : infos du chantier déjà remplies, le technicien complète, le client signe sur l'écran */
     pvSigne(id) {
       const d = S.dossier && S.dossier.dossier.id === id ? S.dossier.dossier : parId(id);
       let padClient = null, padTech = null;
+      const commune = (String(d.lieu || '').match(/\b\d{5}\s+(.+?)\s*(?:,.*)?$/) || [])[1] || '';
+      const recap = [['Devis n°', d.numDevis ? esc(d.numDevis) + (d.dateDevis ? ' du ' + fr(d.dateDevis) : '') : '—'], ['Adresse', d.lieu ? esc(d.lieu) : '—']]
+        .map((l) => '<div><span class="muted">' + l[0] + '</span> ' + l[1] + '</div>').join('');
       fenetre({
         titre: 'PV de réception avec le client', sousTitre: esc(nomChantier(d)),
-        corps: '<div class="choices" role="radiogroup" aria-label="PV de réception"><label><input type="radio" name="pvStatut" value="sans_reserves" checked><span>Sans réserve</span></label>' +
-          '<label><input type="radio" name="pvStatut" value="avec_reserves"><span>Avec réserves</span></label></div>' +
-          '<div data-pv="reserves" hidden>' + champ('Réserves du client *', '<textarea name="reserves" rows="3" placeholder="Une ligne par réserve…"></textarea>', 'Elles seront ajoutées au « reste à faire » du chantier.') + '</div>' +
-          champ('Nom de la personne qui signe *', input('clientNom', nomClient(d))) +
+        corps: '<div class="help small">' + recap + '</div>' +
+          champ('Nom de la personne qui signe (maître d\'ouvrage) *', input('clientNom', nomClient(d))) +
+          champ('Travaux réalisés', input('travaux', d.chantier || nomChantier(d))) +
+          '<div class="choices" role="radiogroup" aria-label="Décision du client">' +
+          '<label><input type="radio" name="pvStatut" value="sans_reserves" checked><span>Sans réserve</span></label>' +
+          '<label><input type="radio" name="pvStatut" value="avec_reserves"><span>Avec réserves</span></label>' +
+          '<label><input type="radio" name="pvStatut" value="refusee"><span>Réception refusée</span></label></div>' +
+          '<div data-pv="reserves" hidden>' + champ('Réserves du client *', '<textarea name="reserves" rows="3" placeholder="Une ligne par réserve…"></textarea>', 'Elles seront ajoutées au « reste à faire » du chantier.') +
+          champ('Délai pour lever les réserves', input('delai', '')) + '</div>' +
+          '<div data-pv="refus" hidden>' + champ('Motifs du refus *', '<textarea name="motifs" rows="3"></textarea>') + '</div>' +
+          champ('Fait à (lieu)', input('lieuFait', commune)) +
+          champ('Représentant de l\'entreprise', input('representant', (S.data.user && S.data.user.nom) || '')) +
           '<div class="field"><span>Signature du client *</span><canvas class="signature" data-sig="client" width="600" height="220" aria-label="Zone de signature du client"></canvas>' +
           '<button type="button" class="link" data-sig-effacer="client">Effacer et recommencer</button></div>' +
           '<div class="field"><span>Signature de l\'entreprise (facultatif)</span><canvas class="signature" data-sig="tech" width="600" height="220" aria-label="Zone de signature de l\'entreprise"></canvas>' +
           '<button type="button" class="link" data-sig-effacer="tech">Effacer et recommencer</button></div>' +
-          '<p class="muted small">Passez le téléphone au client pour qu\'il signe avec le doigt. Un PDF est créé et rangé dans les documents du chantier.</p>',
+          '<p class="muted small">Passez le téléphone au client pour qu\'il signe avec le doigt. Le PV est créé en PDF, rangé dans les documents du chantier et envoyé par mail au bureau.</p>',
         bouton: 'Enregistrer le PV signé',
         apres: (form) => {
-          const maj = () => { form.querySelector('[data-pv=reserves]').hidden = form.querySelector('input[name=pvStatut]:checked').value !== 'avec_reserves'; };
+          const maj = () => {
+            const v = form.querySelector('input[name=pvStatut]:checked').value;
+            form.querySelector('[data-pv=reserves]').hidden = v !== 'avec_reserves';
+            form.querySelector('[data-pv=refus]').hidden = v !== 'refusee';
+          };
           form.querySelectorAll('input[name=pvStatut]').forEach((r) => { r.onchange = maj; });
           padClient = padSignature(form.querySelector('[data-sig=client]'));
           padTech = padSignature(form.querySelector('[data-sig=tech]'));
@@ -3233,11 +3249,13 @@
         },
         valider: async (v) => {
           if (v.pvStatut === 'avec_reserves' && !v.reserves) throw new Error('Écrivez les réserves du client.');
+          if (v.pvStatut === 'refusee' && !v.motifs) throw new Error('Écrivez les motifs du refus.');
           if (!v.clientNom) throw new Error('Indiquez le nom de la personne qui signe.');
           if (padClient.vide()) throw new Error('Le client doit signer dans le cadre.');
           toast('Création du PV…');
-          await agir('pvSigne', { id, pvStatut: v.pvStatut, reserves: v.reserves || '', clientNom: v.clientNom,
-            signatureClient: padClient.png(), signatureTech: padTech.vide() ? '' : padTech.png() }, 'PV signé et enregistré');
+          await agir('pvSigne', { id, pvStatut: v.pvStatut, reserves: v.reserves || '', motifs: v.motifs || '', delai: v.delai || '', clientNom: v.clientNom,
+            travaux: v.travaux || '', lieuFait: v.lieuFait || '', representant: v.representant || '',
+            signatureClient: padClient.png(), signatureTech: padTech.vide() ? '' : padTech.png() }, 'PV signé, enregistré et envoyé');
           if (S.dossier && S.dossier.dossier.id === id) await chargerDossier(id);
         }
       });
