@@ -2761,35 +2761,46 @@
     const b = $('#chat-envoyer'); if (b) b.disabled = assistantEtat().attente;
   }
 
+  const iaInfo = () => S.data.ia || { actif: S.data.reglages.assistantOk === 'oui', fournisseur: 'claude', fournisseurs: [] };
+  const nomIa = () => { const i = iaInfo(); const f = (i.fournisseurs || []).find((x) => x.cle === i.fournisseur); return f ? f.nom.split(' (')[0] : 'l\'IA'; };
+
   function vueAssistant() {
     const st = assistantEtat();
-    if (S.data.reglages.assistantOk !== 'oui') {
-      return '<div class="page-head"><div><h1>Assistant</h1><p>Parlez-lui, il lit vos dossiers et prépare le travail.</p></div></div>' +
-        '<div class="card"><h2>Il reste à l\'activer</h2><ol class="mini-steps">' +
-        '<li>Créez un compte sur <strong>console.anthropic.com</strong>, ajoutez quelques euros de crédit (5 € suffisent pour longtemps), puis créez une « clé API ».</li>' +
-        '<li>Copiez cette clé (elle commence par « sk-ant- »), puis collez-la ci-dessous. Elle est vérifiée tout de suite.</li></ol>' +
-        '<div class="actions" style="margin:10px 0"><button class="btn primary" data-act="assistantCle">Coller ma clé</button></div>' +
-        '<p class="muted small">Ce que vous écrivez à l\'assistant, ainsi que les informations des dossiers qu\'il consulte (clients, adresses, avancement), sont envoyés à Anthropic (Claude) pour obtenir la réponse. La clé est gardée côté serveur : elle n\'est jamais affichée ni renvoyée dans les écrans.</p></div>' + blocConnecteur();
+    const i = iaInfo();
+    if (!i.actif) {
+      return '<div class="page-head"><div><h1>Assistant IA</h1><p>Parlez-lui : il lit vos dossiers et prépare le travail.</p></div></div>' +
+        '<div class="card"><h2>Il reste à l\'activer</h2>' +
+        '<p style="margin-top:0">Choisissez l\'IA que vous voulez utiliser : Claude, ChatGPT ou Gemini. Elles font toutes le même travail ici. Il faut un compte « développeur » chez celle que vous choisissez :</p>' +
+        '<ol class="mini-steps">' +
+        '<li>Créez un compte sur la console de l\'IA choisie (' + (i.fournisseurs || []).map((f) => '<strong>' + esc(f.console) + '</strong> pour ' + esc(f.nom.split(' (')[0])).join(', ') + ').</li>' +
+        '<li>Ajoutez quelques euros de crédit si on vous le demande (5 € suffisent pour longtemps), puis créez une « clé API ».</li>' +
+        '<li>Copiez la clé et collez-la ici. Elle est vérifiée tout de suite.</li></ol>' +
+        '<div class="actions" style="margin:12px 0"><button class="btn primary" data-act="assistantCle">Choisir l\'IA et coller la clé</button></div>' +
+        '<p class="muted small">Ce que vous écrivez à l\'assistant, et les informations des dossiers qu\'il consulte (clients, adresses, avancement), sont envoyés à l\'IA choisie pour obtenir la réponse. La clé est gardée dans le programme Google : elle n\'est jamais affichée ni renvoyée dans les écrans.</p></div>' + blocConnecteur();
     }
-    return '<div class="page-head"><div><h1>Assistant</h1><p>Il lit vos dossiers, rédige, et propose : rien ne change sans votre clic.</p></div>' +
+    return '<div class="page-head"><div><h1>Assistant IA</h1><p>Avec ' + esc(nomIa()) + '. Il lit vos dossiers, rédige et propose : rien ne change sans votre clic.</p></div>' +
       '<div class="actions"><label class="check"><input type="checkbox" id="chat-voix"' + (st.voix ? ' checked' : '') + '> Lire les réponses à voix haute</label>' +
       (st.msgs.length ? '<button class="btn small ghost" data-act="assistantNouveau">Nouvelle discussion</button>' : '') +
-      '<button class="btn small ghost" data-act="assistantCle">Clé Claude</button></div></div>' +
+      '<button class="btn small ghost" data-act="assistantCle">Changer d\'IA ou de clé</button></div></div>' +
       '<div class="card chat"><div id="chat-fil" class="chat-fil">' + fenetreChat() + '</div>' +
-      '<div class="chat-saisie"><textarea id="chat-texte" rows="2" placeholder="Écrivez ou touchez le micro…" aria-label="Votre message"></textarea>' +
+      '<div class="chat-saisie"><textarea id="chat-texte" rows="2" placeholder="Écrivez, ou touchez « Parler »…" aria-label="Votre message"></textarea>' +
       '<div class="chat-boutons"><button type="button" class="btn orange" id="chat-micro" data-act="assistantParler">🎙️ Parler</button>' +
       '<button type="button" class="btn primary" id="chat-envoyer" data-act="assistantEnvoyer">Envoyer</button></div></div></div>' + blocConnecteur();
   }
 
-  /** Brancher Claude.ai (option « connecteur ») : un lien secret par administrateur */
+  /** Brancher Claude, ChatGPT ou Gemini (abonnement de l'utilisateur) sur l'appli : un lien secret par administrateur */
   function blocConnecteur() {
-    return '<div class="card" style="margin-top:16px"><h2>Utiliser Claude.ai avec l\'appli</h2>' +
-      '<p class="muted small" style="margin-top:0">Vous parlez à Claude dans claude.ai ou dans l\'application Claude (avec votre abonnement), et il lit et met à jour cette appli. ' +
-      'Créez un lien, puis collez-le dans Claude : <strong>Paramètres › Connecteurs › Ajouter un connecteur personnalisé</strong>. ' +
-      'Le lien donne accès à vos données : ne le partagez pas. Vous pouvez le retirer ici à tout moment.</p>' +
+    return '<div class="card" style="margin-top:16px"><h2>Utiliser l\'appli depuis Claude, ChatGPT ou Gemini</h2>' +
+      '<p class="muted small" style="margin-top:0">Si vous utilisez Claude, ChatGPT ou Gemini, vous pouvez leur parler directement, sur l\'ordinateur ou le téléphone : ils lisent et mettent à jour cette appli. Créez un lien, puis collez-le :</p>' +
+      '<ul class="mini-steps"><li><strong>Claude</strong> : Paramètres › Connecteurs › Ajouter un connecteur personnalisé.</li>' +
+      '<li><strong>ChatGPT</strong> : Paramètres › Applications et connecteurs › Paramètres avancés › Mode développeur, puis « Créer » un connecteur (sans authentification).</li>' +
+      '<li><strong>Gemini</strong> : sur l\'ordinateur, ouvrez gemini.google.com › Paramètres › Connected Apps › « Add a custom app », collez le lien puis validez. Le branchement apparaît ensuite aussi dans l\'appli Gemini du téléphone. ' +
+      '<span class="muted">Conditions : compte Google personnel (pas professionnel), langue de Gemini en anglais et « Activité Gemini / Keep » activée pour l\'instant.</span></li></ul>' +
+      '<p class="muted small">Le lien donne accès à vos données : ne le partagez pas. Vous pouvez le retirer ici à tout moment. Les menus de ces applis changent souvent : si le chemin a bougé, cherchez « connecteur » ou « custom app » dans leurs paramètres.</p>' +
       '<div id="mcp-liste" class="muted small">Chargement des liens…</div>' +
-      '<div class="actions" style="margin-top:10px"><button class="btn" data-act="mcpCreer">Créer un lien pour Claude.ai</button></div></div>';
+      '<div class="actions" style="margin-top:10px"><button class="btn" data-act="mcpCreer">Créer un lien</button></div></div>';
   }
+
 
   async function chargerLiensMcp() {
     if (!$('#mcp-liste')) return;
@@ -4178,32 +4189,53 @@
     deposer: (el) => FORMS.deposer(el.dataset.id),
     renommerDoc: (el) => FORMS.renommerDoc(el.dataset.id),
     assistantCle: () => {
-      const active = S.data.reglages.assistantOk === 'oui';
+      const i = iaInfo();
+      const fs = i.fournisseurs || [];
+      const cur = i.fournisseur || 'claude';
       fenetre({
-        titre: 'Clé Claude', sousTitre: active ? 'Une clé est déjà enregistrée. Collez-en une nouvelle pour la remplacer.' : 'Collez ici la clé créée sur console.anthropic.com.',
-        corps: champ('Clé *', input('cle', '', 'password', 'autocomplete="off" placeholder="sk-ant-…" spellcheck="false"')) +
-          (active ? '<p class="muted small"><button type="button" class="link danger" data-act="assistantCleRetirer">Retirer la clé (l\'assistant s\'arrête)</button></p>' : ''),
-        bouton: 'Enregistrer la clé',
-        valider: async (v) => { await agir('assistantCle', { cle: v.cle }, 'Clé enregistrée : l\'assistant est prêt'); await afficher(); }
+        titre: 'Assistant IA', sousTitre: 'Choisissez l\'IA et collez sa clé',
+        corps: '<div class="field"><span>Quelle IA ?</span><div class="choices">' + fs.map((f) => '<label><input type="radio" name="fournisseur" value="' + f.cle + '"' + (f.cle === cur ? ' checked' : '') + '><span>' + esc(f.nom) + '</span></label>').join('') + '</div></div>' +
+          champ('Clé API', '<input type="password" name="cle" autocomplete="off" spellcheck="false" placeholder="' + (i.actif ? 'Laisser vide pour garder la clé actuelle' : 'Collez la clé ici') + '">',
+            'Elle se crée sur la console de l\'IA (' + fs.map((f) => esc(f.console)).join(', ') + '). Elle reste dans le programme Google et n\'est jamais réaffichée.') +
+          '<details style="margin-bottom:12px"><summary class="small">Réglage avancé : modèle</summary>' +
+          champ('Modèle', input('modele', i.actif ? (i.modele || '') : '', 'text', 'placeholder="Vide = modèle conseillé"'), 'Modèles conseillés : ' + fs.map((f) => esc(f.nom.split(' (')[0]) + ' → ' + esc(f.modele)).join(' · ') + '.') + '</details>' +
+          (i.actif ? '<p class="muted small"><button type="button" class="link danger" data-act="assistantCleRetirer">Retirer la clé (l\'assistant s\'arrête)</button></p>' : ''),
+        bouton: 'Vérifier et enregistrer',
+        valider: async (v) => {
+          if (!v.fournisseur) throw new Error('Choisissez une IA.');
+          const modele = v.fournisseur === i.fournisseur ? v.modele : (v.modele && v.modele !== i.modele ? v.modele : '');
+          await agir('assistantCle', { fournisseur: v.fournisseur, cle: v.cle, modele }, 'C\'est bon : l\'assistant est prêt');
+          await afficher();
+        }
       });
     },
     assistantCleRetirer: () => FORMS.confirmer('Retirer la clé ?', 'L\'assistant ne répondra plus tant qu\'une clé n\'est pas remise.', 'Retirer',
       () => agir('assistantCle', { retirer: true }, 'Clé retirée').then(() => afficher()), 'danger'),
-    mcpCreer: () => essayer(async () => {
-      const r = await agir('mcpCreer', { nom: 'Claude.ai' });
-      const url = r && r.resultat && r.resultat.url;
-      if (!url) throw new Error('Le lien n\'a pas pu être créé.');
-      fenetre({
-        titre: 'Votre lien pour Claude.ai', sousTitre: 'Copiez-le maintenant : il ne sera plus affiché ensuite (vous pourrez en créer un autre).',
-        corps: '<div class="field"><input type="text" readonly value="' + esc(url) + '" id="mcp-url" onfocus="this.select()"></div>' +
-          '<div class="actions"><button type="button" class="btn" data-mcpcopier>Copier le lien</button></div>' +
-          '<ol class="mini-steps"><li>Ouvrez claude.ai › Paramètres › Connecteurs.</li><li>« Ajouter un connecteur personnalisé » : donnez le nom « Suivi CSD » et collez le lien.</li><li>Dans une discussion, activez le connecteur, puis demandez par exemple « Fais-moi le point sur les devis à relancer ».</li></ol>',
-        bouton: 'Terminé',
-        apres: (form) => { form.querySelector('[data-mcpcopier]').onclick = () => copierLien(url, 'Lien copié'); },
-        valider: async () => { await afficher(); }
-      });
+    mcpCreer: () => fenetre({
+      titre: 'Créer un lien', sousTitre: 'Pour Claude, ChatGPT ou Gemini',
+      corps: champ('Pour quelle IA ?', '<select name="nom"><option>Claude</option><option>ChatGPT</option><option>Gemini</option></select>'),
+      bouton: 'Créer le lien',
+      valider: async (v) => {
+        const r = await agir('mcpCreer', { nom: v.nom });
+        const url = r && r.resultat && r.resultat.url;
+        if (!url) throw new Error('Le lien n\'a pas pu être créé.');
+        const etapes = {
+          Claude: '<li>Ouvrez Claude › Paramètres › Connecteurs.</li><li>« Ajouter un connecteur personnalisé » : donnez le nom « Elec Habitat » et collez le lien.</li>',
+          ChatGPT: '<li>Ouvrez ChatGPT › Paramètres › Applications et connecteurs › Paramètres avancés › activez le Mode développeur.</li><li>« Créer » un connecteur : nom « Elec Habitat », collez le lien, sans authentification.</li>',
+          Gemini: '<li>Sur l\'ordinateur, ouvrez gemini.google.com › Paramètres › Connected Apps.</li><li>« Add a custom app » : nom « Elec Habitat », collez le lien puis validez.</li>'
+        }[v.nom] || '';
+        setTimeout(() => fenetre({
+          titre: 'Votre lien pour ' + esc(v.nom), sousTitre: 'Copiez-le maintenant : il ne sera plus affiché ensuite (vous pourrez en créer un autre).',
+          corps: '<div class="field"><input type="text" readonly value="' + esc(url) + '" id="mcp-url" onfocus="this.select()"></div>' +
+            '<div class="actions"><button type="button" class="btn" data-mcpcopier>Copier le lien</button></div>' +
+            '<ol class="mini-steps">' + etapes + '<li>Dans une discussion, activez le connecteur, puis demandez par exemple « Fais-moi le point sur les devis à relancer ».</li></ol>',
+          bouton: 'Terminé',
+          apres: (form) => { form.querySelector('[data-mcpcopier]').onclick = () => copierLien(url, 'Lien copié'); },
+          valider: async () => { await afficher(); }
+        }), 50);
+      }
     }),
-    mcpRetirer: (el) => FORMS.confirmer('Retirer ce lien ?', 'Claude.ai ne pourra plus accéder à l\'appli avec ce lien.', 'Retirer',
+    mcpRetirer: (el) => FORMS.confirmer('Retirer ce lien ?', 'L\'IA branchée avec ce lien ne pourra plus accéder à l\'appli.', 'Retirer',
       () => agir('mcpRetirer', { id: el.dataset.id }, 'Lien retiré').then(() => chargerLiensMcp()), 'danger'),
     assistantEnvoyer: () => { const c = $('#chat-texte'); assistantEnvoyer(c ? c.value : ''); },
     assistantParler: () => assistantMicro(),

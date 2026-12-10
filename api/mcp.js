@@ -1,4 +1,5 @@
-// Connecteur Claude.ai (serveur MCP, sans état) : relaie les outils vers le programme Google.
+// Branchement aux IA (serveur MCP, sans état) : relaie les outils vers le programme Google d'Elec Habitat.
+// Fonctionne avec Claude (connecteur personnalisé), ChatGPT (mode développeur) et Gemini (Connected Apps › custom app).
 // Le lien secret (?k=...) identifie un administrateur ; le programme vérifie tout à chaque appel.
 const fs = require('fs');
 const path = require('path');
@@ -9,7 +10,7 @@ function adresseProgramme() {
     const m = /API_URL:\s*'([^']+)'/.exec(txt);
     if (m) return m[1];
   } catch (e) { /* on utilise l'adresse de secours ci-dessous */ }
-  return 'https://script.google.com/macros/s/AKfycbxRdN99l6O8fEwnc2_aHYet9M9x8cpjcTgOzkB9HvbO4kyekdqEXBEX7wnrcz7sFmIZyw/exec';
+  return 'https://script.google.com/macros/s/AKfycbxUH5ZBS3N7DuaTIZdSKS-6Aok_V3AcLEwqGHuEzcHqud6S9Tt_Wxf2zOz2z6LYLrZM/exec';
 }
 
 const STATUTS = ['a_traiter', 'planifie', 'fait', 'refuse'];
@@ -89,8 +90,8 @@ async function traiter(msg, jeton) {
       return ok({
         protocolVersion: (msg.params && msg.params.protocolVersion) || '2025-03-26',
         capabilities: { tools: {} },
-        serverInfo: { name: 'suivi-csd', title: 'Suivi des affaires CSD', version: '1.0.0' },
-        instructions: "Outils de l'appli de suivi des affaires de CSD Menuiserie. Cherche d'abord le dossier (chercher_dossiers) avant toute modification, et demande lequel si plusieurs conviennent."
+        serverInfo: { name: 'elec-habitat', title: 'Elec Habitat – suivi des chantiers', version: '1.0.0' },
+        instructions: "Outils de l'appli de suivi des chantiers d'Elec Habitat (électricité). Cherche d'abord le dossier (chercher_dossiers) avant toute modification, et demande lequel si plusieurs conviennent."
       });
     case 'ping': return ok({});
     case 'tools/list': return ok({ tools: OUTILS });

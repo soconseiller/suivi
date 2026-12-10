@@ -811,7 +811,7 @@ function boot_(user) {
   regPublics.smsCleOk = reg.smsCle ? 'oui' : 'non';
   const compteFcm = compteFirebase_();
   regPublics.firebaseOk = compteFcm ? 'oui' : 'non';
-  regPublics.assistantOk = PropertiesService.getScriptProperties().getProperty('CLAUDE_CLE') ? 'oui' : 'non';
+  regPublics.assistantOk = iaConfig_().cle ? 'oui' : 'non';
   regPublics.kraaftOk = PropertiesService.getScriptProperties().getProperty('KRAAFT_CLE') ? 'oui' : 'non';
   regPublics.firebaseProjet = compteFcm ? compteFcm.project_id : '';
   const appareils = all_('Appareils');
@@ -823,6 +823,7 @@ function boot_(user) {
   visibles.forEach(function (d) { ids[d.id] = true; });
   const pourMoi = function (x) { return admin || x.email === user.email; };
   return {
+    ia: admin ? iaPublic_() : null,
     user: user,
     etapes: etapesAffichees_(reg),
     reglages: regPublics,
@@ -1703,7 +1704,7 @@ const ASSISTANT_OUTILS = [
 
 function assistantSysteme_() {
   const r = lireReglages_();
-  return "Tu es l'assistant de l'administrateur de " + (r.entreprise || 'l\'entreprise') + ", une menuiserie. Nous sommes le " + jour_(new Date()) + ".\n" +
+  return "Tu es l'assistant de l'administrateur de " + (r.entreprise || 'l\'entreprise') + ", une entreprise d'électricité (installations, rénovation, dépannage). Nous sommes le " + jour_(new Date()) + ".\n" +
     "Tu aides à suivre les devis, commandes, chantiers et SAV de l'appli, et tu rédiges des documents.\n" +
     "Règles :\n" +
     "- Réponds en français simple, court, sans jargon ni mise en forme lourde (pas de tableaux, pas de titres) : ta réponse peut être lue à voix haute.\n" +
@@ -1825,16 +1826,86 @@ function assistantProposition_(nom, a) {
   return { erreur: 'Outil inconnu.' };
 }
 
+/* ---- Choix de l'IA : Claude (Anthropic), ChatGPT (OpenAI) ou Gemini (Google). Une seule clé active à la fois. ---- */
+const IA_FOURNISSEURS = {
+  claude: { nom: 'Claude (Anthropic)', console: 'console.anthropic.com', modele: ASSISTANT_MODELE },
+  openai: { nom: 'ChatGPT (OpenAI)', console: 'platform.openai.com', modele: 'gpt-5-mini' },
+  gemini: { nom: 'Gemini (Google)', console: 'aistudio.google.com', modele: 'gemini-2.5-flash' }
+};
+
+/** IA en service : { fournisseur, cle, modele } (cle vide = assistant pas activé) */
+function iaConfig_() {
+  const props = PropertiesService.getScriptProperties();
+  let f = props.getProperty('IA_FOURNISSEUR') || '';
+  let cle = props.getProperty('IA_CLE') || '';
+  // Installations d'avant le choix de l'IA : la clé Claude reste valable
+  if (!cle && props.getProperty('CLAUDE_CLE')) { f = 'claude'; cle = props.getProperty('CLAUDE_CLE'); }
+  if (!IA_FOURNISSEURS[f]) f = 'claude';
+  return { fournisseur: f, cle: cle, modele: props.getProperty('IA_MODELE') || IA_FOURNISSEURS[f].modele };
+}
+
+/** Ce que les écrans peuvent savoir de l'IA (jamais la clé) */
+function iaPublic_() {
+  const c = iaConfig_();
+  return { actif: !!c.cle, fournisseur: c.fournisseur, modele: c.modele,
+    fournisseurs: Object.keys(IA_FOURNISSEURS).map(function (k) { return { cle: k, nom: IA_FOURNISSEURS[k].nom, console: IA_FOURNISSEURS[k].console, modele: IA_FOURNISSEURS[k].modele }; }) };
+}
+
+/** Schéma des outils au format accepté par Gemini (sous-ensemble d'OpenAPI) */
+function schemaGemini_(sc) {
+  if (!sc || typeof sc !== 'object') return sc;
+  const o = {};
+  Object.keys(sc).forEach(function (k) {
+    if (['minimum', 'maximum', 'additionalProperties'].indexOf(k) >= 0) return;
+    if (k === 'properties') { o.properties = {}; Object.keys(sc.properties).forEach(function (p) { o.properties[p] = schemaGemini_(sc.properties[p]); }); }
+    else if (k === 'items') o.items = schemaGemini_(sc.items);
+    else if (k === 'enum') o.enum = sc.enum.filter(function (x) { return x !== ''; });
+    else o[k] = sc[k];
+  });
+  if (o.enum && !o.enum.length) delete o.enum;
+  return o;
+}
+
+function iaErreurHttp_(nomIa, code, texte) {
+  Logger.log('Assistant : HTTP ' + code + ' ' + String(texte).slice(0, 300));
+  if (code === 401 || code === 403) return erreur_("La clé " + nomIa + " est refusée : remettez-la dans l'assistant (« Changer d'IA ou de clé »).");
+  if (code === 429) return erreur_(/quota|billing|credit|insufficient/i.test(texte) ? "Le crédit du compte " + nomIa + " est épuisé : rechargez-le sur sa console." : "L'assistant est très sollicité, réessayez dans une minute.");
+  if (code === 400 && /credit|balance|billing|quota/i.test(texte)) return erreur_("Le crédit du compte " + nomIa + " est épuisé : rechargez-le sur sa console.");
+  if (code === 404 || (code === 400 && /model/i.test(texte))) return erreur_("Le modèle demandé n'existe pas chez " + nomIa + " : videz le champ « Modèle » dans les réglages de l'assistant.");
+  return erreur_("L'assistant n'a pas pu répondre (code " + code + ").");
+}
+
+function iaAppel_(url, options) {
+  options.method = 'post'; options.contentType = 'application/json'; options.muteHttpExceptions = true;
+  const rep = UrlFetchApp.fetch(url, options);
+  let out; try { out = JSON.parse(rep.getContentText()); } catch (e) { out = {}; }
+  return { code: rep.getResponseCode(), texte: rep.getContentText(), out: out };
+}
+
+/** Exécute un outil demandé par l'IA (lecture, ou proposition à valider) */
+function iaOutil_(nom, args, propositions) {
+  try {
+    if (String(nom).indexOf('proposer_') === 0) {
+      const p = assistantProposition_(nom, args || {});
+      if (p.erreur) return { erreur: p.erreur };
+      p.id = 'P' + (propositions.length + 1); propositions.push(p);
+      return { ok: true, note: "Proposition enregistrée : l'administrateur doit la valider. Ne dis pas que c'est fait." };
+    }
+    return assistantExecuter_(nom, args || {});
+  } catch (e) { return { erreur: String(e.message || e) }; }
+}
+
 /** Une conversation : messages = [{role:'user'|'assistant', content:'texte'}] */
 function assistant_(d, user) {
   adminSeul_(user);
-  const cle = PropertiesService.getScriptProperties().getProperty('CLAUDE_CLE');
-  if (!cle) throw erreur_("L'assistant n'est pas encore activé : la clé Claude n'a pas été ajoutée (voir Réglages).");
-  const msgs = (d.messages || []).slice(-24).map(function (m) {
+  const ia = iaConfig_();
+  if (!ia.cle) throw erreur_("L'assistant n'est pas encore activé : choisissez l'IA et collez sa clé.");
+  const nomIa = IA_FOURNISSEURS[ia.fournisseur].nom.split(' (')[0];
+  const hist = (d.messages || []).slice(-24).map(function (m) {
     return { role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 6000) };
   }).filter(function (m) { return m.content; });
-  if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw erreur_('Message vide.');
-  while (msgs[0].role !== 'user') msgs.shift();
+  if (!hist.length || hist[hist.length - 1].role !== 'user') throw erreur_('Message vide.');
+  while (hist[0].role !== 'user') hist.shift();
 
   // Garde-fou : nombre d'échanges par jour
   const props = PropertiesService.getScriptProperties(), auj = jour_(new Date());
@@ -1843,61 +1914,114 @@ function assistant_(d, user) {
   if (n >= ASSISTANT_LIMITE_JOUR) throw erreur_("Limite de " + ASSISTANT_LIMITE_JOUR + " échanges par jour atteinte. Elle repart demain.");
   props.setProperty('ASSISTANT_JOUR', auj + '|' + (n + 1));
 
+  const systeme = assistantSysteme_();
   const propositions = [];
   let texte = '';
-  for (let tour = 0; tour < 7; tour++) {
-    const rep = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
-      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      headers: { 'x-api-key': cle, 'anthropic-version': '2023-06-01' },
-      payload: JSON.stringify({ model: ASSISTANT_MODELE, max_tokens: 1800, system: assistantSysteme_(), tools: ASSISTANT_OUTILS, messages: msgs })
-    });
-    const code = rep.getResponseCode();
-    let out; try { out = JSON.parse(rep.getContentText()); } catch (e) { out = {}; }
-    if (code !== 200) {
-      Logger.log('Assistant : HTTP ' + code + ' ' + rep.getContentText().slice(0, 300));
-      throw erreur_(code === 401 ? "La clé Claude est refusée : vérifiez-la dans les propriétés du script." :
-        code === 429 ? "L'assistant est très sollicité, réessayez dans une minute." :
-        code === 400 && /credit|balance/i.test(rep.getContentText()) ? "Le crédit du compte Claude est épuisé : rechargez-le sur la console Anthropic." :
-        "L'assistant n'a pas pu répondre (code " + code + ").");
+
+  if (ia.fournisseur === 'claude') {
+    const msgs = hist.slice();
+    for (let tour = 0; tour < 7; tour++) {
+      const r = iaAppel_('https://api.anthropic.com/v1/messages', {
+        headers: { 'x-api-key': ia.cle, 'anthropic-version': '2023-06-01' },
+        payload: JSON.stringify({ model: ia.modele, max_tokens: 1800, system: systeme, tools: ASSISTANT_OUTILS, messages: msgs })
+      });
+      if (r.code !== 200) throw iaErreurHttp_(nomIa, r.code, r.texte);
+      const blocs = r.out.content || [];
+      texte = blocs.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('\n').trim();
+      const appels = blocs.filter(function (b) { return b.type === 'tool_use'; });
+      if (r.out.stop_reason !== 'tool_use' || !appels.length) break;
+      msgs.push({ role: 'assistant', content: blocs });
+      msgs.push({ role: 'user', content: appels.map(function (b) {
+        return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(iaOutil_(b.name, b.input, propositions)).slice(0, 12000) };
+      }) });
     }
-    const blocs = out.content || [];
-    texte = blocs.filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('\n').trim();
-    const appels = blocs.filter(function (b) { return b.type === 'tool_use'; });
-    if (out.stop_reason !== 'tool_use' || !appels.length) break;
-    msgs.push({ role: 'assistant', content: blocs });
-    msgs.push({ role: 'user', content: appels.map(function (b) {
-      let res;
-      try {
-        if (b.name.indexOf('proposer_') === 0) {
-          const p = assistantProposition_(b.name, b.input || {});
-          if (p.erreur) res = { erreur: p.erreur };
-          else { p.id = 'P' + (propositions.length + 1); propositions.push(p); res = { ok: true, note: "Proposition enregistrée : l'administrateur doit la valider. Ne dis pas que c'est fait." }; }
-        } else res = assistantExecuter_(b.name, b.input || {});
-      } catch (e) { res = { erreur: String(e.message || e) }; }
-      return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(res).slice(0, 12000) };
-    }) });
+  } else if (ia.fournisseur === 'openai') {
+    const outils = ASSISTANT_OUTILS.map(function (o) { return { type: 'function', 'function': { name: o.name, description: o.description, parameters: o.input_schema } }; });
+    const msgs = [{ role: 'system', content: systeme }].concat(hist);
+    for (let tour = 0; tour < 7; tour++) {
+      const r = iaAppel_('https://api.openai.com/v1/chat/completions', {
+        headers: { Authorization: 'Bearer ' + ia.cle },
+        payload: JSON.stringify({ model: ia.modele, messages: msgs, tools: outils, max_completion_tokens: 4000 })
+      });
+      if (r.code !== 200) throw iaErreurHttp_(nomIa, r.code, r.texte);
+      const m = ((r.out.choices || [])[0] || {}).message || {};
+      texte = String(m.content || '').trim();
+      const appels = m.tool_calls || [];
+      if (!appels.length) break;
+      msgs.push({ role: 'assistant', content: m.content || null, tool_calls: appels });
+      appels.forEach(function (c) {
+        let args = {};
+        try { args = JSON.parse((c['function'] || {}).arguments || '{}'); } catch (e) { args = {}; }
+        msgs.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(iaOutil_((c['function'] || {}).name, args, propositions)).slice(0, 12000) });
+      });
+    }
+  } else {
+    const decl = ASSISTANT_OUTILS.map(function (o) {
+      const x = { name: o.name, description: o.description };
+      if (o.input_schema && Object.keys(o.input_schema.properties || {}).length) x.parameters = schemaGemini_(o.input_schema);
+      return x;
+    });
+    const contenus = hist.map(function (m) { return { role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }; });
+    for (let tour = 0; tour < 7; tour++) {
+      const r = iaAppel_('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(ia.modele) + ':generateContent', {
+        headers: { 'x-goog-api-key': ia.cle },
+        payload: JSON.stringify({ systemInstruction: { parts: [{ text: systeme }] }, contents: contenus, tools: [{ functionDeclarations: decl }],
+          generationConfig: { maxOutputTokens: 4000 } })
+      });
+      if (r.code !== 200) throw iaErreurHttp_(nomIa, r.code, r.texte);
+      const c = (((r.out.candidates || [])[0] || {}).content) || { role: 'model', parts: [] };
+      const parts = c.parts || [];
+      texte = parts.filter(function (x) { return x.text; }).map(function (x) { return x.text; }).join('\n').trim();
+      const appels = parts.filter(function (x) { return x.functionCall; });
+      if (!appels.length) break;
+      contenus.push({ role: 'model', parts: parts });
+      contenus.push({ role: 'user', parts: appels.map(function (x) {
+        const res = iaOutil_(x.functionCall.name, x.functionCall.args || {}, propositions);
+        const brut = JSON.stringify(res);
+        return { functionResponse: { name: x.functionCall.name, response: { resultat: brut.length > 12000 ? { texte: brut.slice(0, 12000) } : res } } };
+      }) });
+    }
   }
   return { texte: texte || (propositions.length ? 'Voici ce que je propose :' : 'Je n\'ai pas de réponse.'), propositions: propositions };
 }
 
-/** Enregistre (ou retire) la clé Claude depuis l'appli : jamais renvoyée aux écrans */
+/** Enregistre (ou retire) l'IA et sa clé depuis l'appli : la clé n'est jamais renvoyée aux écrans */
 function assistantCle_(d, user) {
   adminSeul_(user);
   const props = PropertiesService.getScriptProperties();
-  if (d.retirer) { props.deleteProperty('CLAUDE_CLE'); log_('', user, 'Assistant', 'Clé retirée'); return { ok: true }; }
-  const cle = String(d.cle || '').trim();
-  if (cle.length < 20 || /\s/.test(cle)) throw erreur_("Cette clé ne ressemble pas à une clé Claude : copiez-la en entier, sans espace.");
-  const rep = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    headers: { 'x-api-key': cle, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify({ model: ASSISTANT_MODELE, max_tokens: 5, messages: [{ role: 'user', content: 'Bonjour' }] })
-  });
-  const code = rep.getResponseCode();
-  if (code === 401 || code === 403) throw erreur_("Cette clé est refusée par Claude. Vérifiez qu'elle est copiée en entier.");
-  if (code === 400 && /credit|balance/i.test(rep.getContentText())) throw erreur_("La clé est bonne, mais le compte n'a plus de crédit : ajoutez-en sur console.anthropic.com puis réessayez.");
-  if (code !== 200) throw erreur_("Claude n'a pas pu valider la clé pour le moment (code " + code + "). Réessayez dans un instant.");
-  props.setProperty('CLAUDE_CLE', cle);
-  log_('', user, 'Assistant', 'Clé enregistrée');
+  if (d.retirer) {
+    ['IA_CLE', 'IA_FOURNISSEUR', 'IA_MODELE', 'CLAUDE_CLE'].forEach(function (k) { props.deleteProperty(k); });
+    log_('', user, 'Assistant', 'Clé retirée');
+    return { ok: true };
+  }
+  const f = IA_FOURNISSEURS[d.fournisseur] ? d.fournisseur : 'claude';
+  const actuel = iaConfig_();
+  let cle = String(d.cle || '').trim();
+  // Même IA et clé laissée vide : on garde la clé actuelle (changement de modèle seulement)
+  if (!cle && actuel.cle && actuel.fournisseur === f) cle = actuel.cle;
+  const nomIa = IA_FOURNISSEURS[f].nom.split(' (')[0];
+  if (cle.length < 20 || /\s/.test(cle)) throw erreur_("Cette clé ne ressemble pas à une clé " + nomIa + " : copiez-la en entier, sans espace.");
+  const modele = String(d.modele || '').trim() || IA_FOURNISSEURS[f].modele;
+  let r;
+  if (f === 'claude') {
+    r = iaAppel_('https://api.anthropic.com/v1/messages', { headers: { 'x-api-key': cle, 'anthropic-version': '2023-06-01' },
+      payload: JSON.stringify({ model: modele, max_tokens: 5, messages: [{ role: 'user', content: 'Bonjour' }] }) });
+  } else if (f === 'openai') {
+    r = iaAppel_('https://api.openai.com/v1/chat/completions', { headers: { Authorization: 'Bearer ' + cle },
+      payload: JSON.stringify({ model: modele, max_completion_tokens: 20, messages: [{ role: 'user', content: 'Bonjour' }] }) });
+  } else {
+    r = iaAppel_('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modele) + ':generateContent', { headers: { 'x-goog-api-key': cle },
+      payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Bonjour' }] }], generationConfig: { maxOutputTokens: 5 } }) });
+  }
+  if (r.code !== 200) {
+    if (r.code === 401 || r.code === 403 || (r.code === 400 && /api.?key|invalid.*key/i.test(r.texte))) throw erreur_("Cette clé est refusée par " + nomIa + ". Vérifiez qu'elle est copiée en entier.");
+    throw iaErreurHttp_(nomIa, r.code, r.texte);
+  }
+  props.setProperty('IA_FOURNISSEUR', f);
+  props.setProperty('IA_CLE', cle);
+  if (modele !== IA_FOURNISSEURS[f].modele) props.setProperty('IA_MODELE', modele); else props.deleteProperty('IA_MODELE');
+  props.deleteProperty('CLAUDE_CLE');
+  log_('', user, 'Assistant', nomIa + ' branché' + (modele !== IA_FOURNISSEURS[f].modele ? ' (modèle ' + modele + ')' : ''));
   return { ok: true };
 }
 
