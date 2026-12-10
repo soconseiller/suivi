@@ -1,5 +1,19 @@
 # Elec Habitat – ce qui change par rapport à Kalisud
 
+## Version n°26 (10 décembre 2026) : reprises de CSD et de Kalisud
+- **SAV** (menu « SAV ») : signalement à la voix ou au clavier, photos et messages vocaux, urgence (Urgent, Gênant, Détail), heures et matériel, « à facturer » / « facturé », suppression. Un lien par chantier permet au client de signaler lui-même un problème (page « Signaler un problème »). Les administrateurs sont prévenus tout de suite.
+- **Assistant IA** (menu « Assistant ») pour les administrateurs : Claude, ChatGPT ou Gemini au choix, à l'écrit ou à la voix. Il lit les dossiers, rédige, et propose des changements que l'on valide d'un clic.
+- **Branchement aux IA** : un lien secret par administrateur, à coller dans Claude, ChatGPT ou Gemini, pour piloter l'appli depuis ces IA.
+- **Travaux supplémentaires** demandés sur le chantier, avec le nom et la signature du client, acceptés ou refusés par l'administrateur.
+- **PV de réception signé sur place** (modèle PROFEEL), coordonnées de l'entreprise à remplir dans Réglages.
+- **Reste à faire** par chantier, et avancement proposé d'après les heures passées.
+- **Chantiers par tranches** : une fiche par tranche à la validation du devis, ou plus tard (« Découper en tranches »).
+- **Bouton « Utiliser ma position »** pour remplir l'adresse d'un nouveau dossier, d'un chantier ou d'un SAV.
+- **Matériel** : une ligne par article avec son fournisseur (une demande par fournisseur) ; commandes en trois états (à commander, commandée, reçue), plusieurs à la fois.
+- **Discussion** : messages les plus récents en haut, photo prise avec l'appareil ou choisie dans la galerie ; historique replié dans la fiche.
+- **Page « Devis signés »** : liste par période, recherche et taux d'acceptation.
+- **Thème clair ou sombre** au choix, en bas du menu.
+
 ## Retiré
 - L'étape ARC (contrôle, PDF, mail, compteur).
 

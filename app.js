@@ -80,7 +80,7 @@
   };
   const prenom = (email) => String(nomUser(email) || '').split(' ')[0];
   // À changer en même temps que VERSION_PROGRAMME dans Code.gs
-  const VERSION_ECRANS = '2026-12-01 n°25';
+  const VERSION_ECRANS = '2026-12-10 n°26';
   const moi = () => S.data.user.email;
   /** Commande réellement passée (pas une simple demande de matériel d'un technicien) */
   const passee = (c) => c.statut !== 'demandee';
@@ -1706,7 +1706,7 @@
       (() => {
         // Proposition calculée avec les heures passées et les heures prévues (à accepter ou à corriger à la main)
         const prevu = Number(d.tempsPrevu) || 0, passe = Number(d.tempsPasse) || 0;
-        if (fini || prevu <= 0) return '';
+        if (fini || prevu <= 0 || passe <= 0) return '';
         const sugg = Math.min(95, Math.max(0, Math.round(passe / prevu * 100 / 5) * 5));
         return '<div class="note-orange" style="margin-top:10px"><strong>D\'après les heures :</strong> ' + nb(passe) + ' h passées sur ' + nb(prevu) + ' h prévues, soit environ <strong>' + sugg + ' %</strong>.' +
           (sugg === pct ? ' <span class="muted">C\'est le chiffre actuel.</span>' : ' <button type="button" class="btn small" data-act="pctHeures" data-pct="' + sugg + '">Utiliser ' + sugg + ' %</button>') +
@@ -2353,6 +2353,12 @@
       '<label class="field"><span>Adresse contact</span><input type="email" name="emailContact" value="' + esc(r.emailContact) + '"><small>Reçoit les mails quand aucune adresse n\'est précisée.</small></label></div>' +
       '<label class="field"><span>Adresse qui reçoit les réponses</span><input type="email" name="emailReponses" value="' + esc(r.emailReponses || '') + '" placeholder="Ex. : sarl.elechabitat@gmail.com">' +
       '<small>Quand quelqu\'un répond à un mail de l\'appli, sa réponse arrive à cette adresse. Vide : elle arrive sur le compte Google qui fait tourner le programme.</small></label>' +
+      '<p class="muted small" style="margin:4px 0 8px">Coordonnées imprimées sur le PV de réception signé sur place :</p>' +
+      '<div class="row2"><label class="field"><span>Adresse de l\'entreprise</span><input type="text" name="entrepriseAdresse" value="' + esc(r.entrepriseAdresse || '') + '" placeholder="Vide : le point de départ des trajets"></label>' +
+      '<label class="field"><span>Téléphone</span><input type="tel" name="entrepriseTel" value="' + esc(r.entrepriseTel || '') + '"></label></div>' +
+      '<div class="row3"><label class="field"><span>Mail</span><input type="email" name="entrepriseMail" value="' + esc(r.entrepriseMail || '') + '"></label>' +
+      '<label class="field"><span>Site internet</span><input type="text" name="entrepriseSite" value="' + esc(r.entrepriseSite || '') + '"></label>' +
+      '<label class="field"><span>SIRET</span><input type="text" name="entrepriseSiret" value="' + esc(r.entrepriseSiret || '') + '"></label></div>' +
       '<div class="row3"><label class="field"><span>Mots-clés « devis »</span><input type="text" name="motsCles" value="' + esc(r.motsCles) + '"><small>Vont dans « Devis à faire ».</small></label>' +
       '<label class="field"><span>Mots-clés « facture »</span><input type="text" name="motsFacture" value="' + esc(r.motsFacture === undefined ? 'facture,factures,facturation' : r.motsFacture) + '"><small>Vont dans « À facturer », comme rappel de facture.</small></label>' +
       '<label class="field"><span>Mots-clés « SAV »</span><input type="text" name="motsSav" value="' + esc(r.motsSav === undefined ? 'sav' : r.motsSav) + '"><small>Vont dans « À facturer » : facture faite, ou sans facture (garantie).</small></label></div>' +

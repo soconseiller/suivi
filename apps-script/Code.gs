@@ -25,7 +25,7 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
-const VERSION_PROGRAMME = '2026-12-01 n°25';
+const VERSION_PROGRAMME = '2026-12-10 n°26';
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -1821,7 +1821,7 @@ function assistantProposition_(nom, a) {
     if (!n && !String(a.clientNom || '').trim()) return { erreur: 'Il faut un dossier ou un nom de client.' };
     const urg = ['bloquant', 'genant', 'cosmetique'].indexOf(a.urgence) >= 0 ? a.urgence : 'genant';
     return { type: 'sav', args: { dossierId: n ? String(a.dossierId) : '', clientNom: n ? '' : String(a.clientNom).trim(), description: String(a.description || '').trim().slice(0, 3000), urgence: urg },
-      resume: 'Créer un SAV (' + urg + ') pour ' + (n || a.clientNom) + '.', apercu: String(a.description || '').slice(0, 400) };
+      resume: 'Créer un SAV (' + ({ bloquant: 'urgent', genant: 'gênant', cosmetique: 'détail' }[urg]) + ') pour ' + (n || a.clientNom) + '.', apercu: String(a.description || '').slice(0, 400) };
   }
   return { erreur: 'Outil inconnu.' };
 }
