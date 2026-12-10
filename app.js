@@ -1118,7 +1118,8 @@
       ' <span class="pill">' + esc(ETAPES()[x.etape] || x.etape) + '</span></li>').join('');
     return '<div class="card"><h2>Tranches du devis ' + esc(d.numDevis || '') + '</h2><ul class="clean" style="margin:0;padding:0;list-style:none;display:grid;gap:8px">' + lignes + '</ul>' +
       (total ? '<p class="muted small" style="margin-bottom:0">Total des tranches : ' + euros(total) + '</p>' : '') +
-      (estAdmin() ? '<div style="margin-top:10px"><button class="btn small" data-act="tranches" data-id="' + d.id + '">+ Ajouter une tranche</button></div>' : '') + '</div>';
+      (estAdmin() ? '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-act="tranches" data-id="' + d.id + '">+ Ajouter une tranche</button>' +
+        (d.etape === 'commande' && !d.dateDebut ? '<button class="btn small ghost danger" data-act="retirerTranche" data-id="' + d.id + '">Retirer cette tranche</button>' : '') + '</div>' : '') + '</div>';
   }
 
   function blocLocalisation(d) {
@@ -3264,6 +3265,23 @@
         }
       });
     },
+    /** Retirer une tranche qui n'a pas encore démarré */
+    retirerTranche(id) {
+      const d = S.dossier && S.dossier.dossier.id === id ? S.dossier.dossier : parId(id);
+      const autre = ((S.data && S.data.dossiers) || []).find((x) => x.groupeId && x.groupeId === d.groupeId && x.id !== id);
+      fenetre({
+        titre: 'Retirer cette tranche', sousTitre: esc(d.trancheNom || nomChantier(d)),
+        corps: '<p>La fiche de cette tranche sera <strong>supprimée</strong> (avec ses demandes de matériel, documents et messages). Les autres tranches seront renumérotées. ' +
+          'S\'il ne reste qu\'une tranche, le devis redevient un chantier normal.</p>' +
+          champ('Motif *', '<textarea name="motif" rows="2" placeholder="Ex. : tranche annulée, créée par erreur…"></textarea>'),
+        bouton: 'Retirer la tranche', classe: 'danger',
+        valider: async (v) => {
+          if (!v.motif) throw new Error('Indiquez le motif.');
+          await agir('retirerTranche', { id, motif: v.motif }, 'Tranche retirée');
+          location.hash = autre ? '#/dossier/' + autre.id : '#/commandes';
+        }
+      });
+    },
     commande(id, cmdId) {
       const d = parId(id);
       const dem = cmdId ? S.data.commandes.find((x) => x.id === cmdId) : null;
@@ -4007,6 +4025,7 @@
     adresse: (el) => FORMS.adresse(el.dataset.id),
     position: (el) => FORMS.adresse(el.dataset.id, true),
     tranches: (el) => FORMS.tranches(el.dataset.id),
+    retirerTranche: (el) => FORMS.retirerTranche(el.dataset.id),
     classerDoc: (el) => FORMS.classerDoc(el.dataset.id),
     demandeConge: (el) => FORMS.demandeConge(!!el.dataset.direct),
     deciderConge: (el) => FORMS.deciderConge(el.dataset.id, el.dataset.v),

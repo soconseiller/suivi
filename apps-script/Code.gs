@@ -648,6 +648,7 @@ function router_(action, d, user) {
     devisFait: function () { return devisFait_(d, user); },
     reponseClient: function () { return reponseClient_(d, user); },
     ajouterTranches: function () { return ajouterTranches_(d, user); },
+    retirerTranche: function () { return retirerTranche_(d, user); },
     ajouterCommande: function () { return ajouterCommande_(d, user); },
     ajouterCommandes: function () { return ajouterCommandes_(d, user); },
     tsCreer: function () { return tsCreer_(d, user); },
@@ -993,6 +994,43 @@ function creerTranche_(origine, t, num, total, user) {
   insert_('Dossiers', dos);
   log_(id, user, 'Tranche créée', t.nom + (total ? ' (tranche ' + num + ' sur ' + total + ')' : ' (tranche ' + num + ')') + (t.montant ? ' – ' + t.montant + ' €' : ''));
   return id;
+}
+
+/**
+ * Retire une tranche qui n'a pas encore démarré (pas de commande passée, pas de planning) :
+ * la fiche est supprimée, les autres tranches sont renumérotées ; s'il n'en reste qu'une, le dossier redevient un devis normal.
+ */
+function retirerTranche_(d, user) {
+  const dos = dossierOuErreur_(d.id);
+  if (!dos.groupeId) throw erreur_('Ce dossier n\'est pas une tranche.');
+  const motif = motifObligatoire_(d);
+  if (dos.etape !== 'commande' || dos.dateDebut) throw erreur_('Cette tranche a déjà démarré (matériel commandé ou chantier planifié) : elle ne peut plus être retirée.');
+  if (all_('Commandes').some(function (c) { return c.dossierId === dos.id && c.statut === 'commandee'; })) {
+    throw erreur_('Du matériel a déjà été commandé pour cette tranche : elle ne peut plus être retirée.');
+  }
+  const groupeId = dos.groupeId;
+  effacerDossier_(dos, user, 'Tranche retirée – ' + motif, false);
+  const restantes = all_('Dossiers').filter(function (x) { return x.groupeId === groupeId; })
+    .sort(function (a, b) { return Number(a.trancheNum || 0) - Number(b.trancheNum || 0); });
+  const nomAuto = function (x, nom) { return x.client ? x.client + ' – ' + nom : nom; };
+  restantes.forEach(function (x, i) {
+    const num = String(i + 1);
+    if (restantes.length === 1) {
+      // Plus qu'une tranche : retour à un devis normal (le nom de chantier automatique disparaît s'il n'est pas planifié)
+      const patch = { groupeId: '', trancheNum: '', trancheNom: '', trancheMontant: '', trancheDesc: '', trancheDate: '' };
+      if (x.chantier === nomAuto(x, x.trancheNom) && !x.dateDebut) patch.chantier = '';
+      majDossier_(x.id, patch);
+      log_(x.id, user, 'Devis de nouveau en un seul chantier', 'Les autres tranches ont été retirées');
+    } else if (num !== String(x.trancheNum)) {
+      const patch = { trancheNum: num };
+      if (/^Tranche \d+$/.test(x.trancheNom || '')) {
+        patch.trancheNom = 'Tranche ' + num;
+        if (x.chantier === nomAuto(x, x.trancheNom)) patch.chantier = nomAuto(x, patch.trancheNom);
+      }
+      majDossier_(x.id, patch);
+    }
+  });
+  return restantes.length;
 }
 
 /**
