@@ -534,4 +534,7 @@ canvas.signature { display: block; width: 100%; height: auto; aspect-ratio: 600 
 
 /* Saisie de plusieurs articles (demande de matériel) */
 .art-lignes{display:grid;gap:8px;margin:6px 0}
-.art-lignes .art{width:100%}
+.art-ligne{display:grid;grid-template-columns:1fr 38%;gap:6px;align-items:center;position:relative}
+.art-ligne .btn{grid-column:1 / -1;justify-self:end;padding:2px 10px;margin-top:-2px}
+.art-ligne input{width:100%}
+@media (max-width:520px){.art-ligne{grid-template-columns:1fr;border-bottom:1px solid var(--line,#ddd);padding-bottom:8px}}

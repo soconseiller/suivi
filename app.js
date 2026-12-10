@@ -278,6 +278,18 @@
   const LIB_RECEP = { '': 'À réceptionner', conforme: 'Reçu conforme', non_conforme: 'Non conforme', partielle: 'Reçu en partie' };
   const recepOuverte = (c) => c.receptionStatut !== 'conforme';
   /* Les trois états d'une commande : à commander → Commandée → Reçue */
+  /** Fournisseurs déjà utilisés dans les commandes (proposés à la saisie) */
+  function fournisseursConnus() {
+    const vus = {};
+    (S.data.commandes || []).forEach((c) => { const f = String(c.fournisseur || '').trim(); if (f) vus[f.toLowerCase()] = f; });
+    return Object.keys(vus).map((k) => vus[k]).sort((a, b) => a.localeCompare(b));
+  }
+  /** Une ligne de demande de matériel : article + fournisseur */
+  function ligneArticle(exemple) {
+    return '<div class="art-ligne"><input class="art" type="text" placeholder="' + esc(exemple) + '" aria-label="Article" autocomplete="off">' +
+      '<input class="art-fourn" type="text" list="liste-fournisseurs" placeholder="Fournisseur" aria-label="Fournisseur" autocomplete="off">' +
+      '<button type="button" class="btn ghost danger" data-art-retirer aria-label="Retirer cet article">✕</button></div>';
+  }
   function pillCmd(c) {
     if (c.statut === 'demandee') return '<span class="pill amber">À commander</span>';
     if (c.receptionStatut === 'conforme') return '<span class="pill green">Reçue</span>';
@@ -760,7 +772,7 @@
       (demandes.length ? '<div class="list">' + demandes.map((c) => {
         const d = parId(c.dossierId);
         return ligne(d, {
-          titre: nomChantier(d) + ' · matériel demandé',
+          titre: nomChantier(d) + ' · matériel demandé' + (c.fournisseur ? ' · ' + c.fournisseur : ''),
           late: enRetard.demande(c), lateLabel: 'en attente',
           meta: [pillCmd(c), 'Par ' + esc(c.demandePar || '?'), 'le ' + fr(c.dateDemande)],
           note: c.demande + (c.commentaire ? '\n' + c.commentaire : ''),
@@ -1035,7 +1047,7 @@
     return (demandes.length ? '<div class="stack" style="margin-bottom:10px">' + demandes.map((c) =>
         '<div style="border:1px solid #F3C9A6;background:var(--orange-soft);border-radius:8px;padding:12px">' +
         '<div class="actions" style="justify-content:space-between;align-items:center"><span><span class="pill orange">À commander</span> ' +
-        '<span class="muted small">demandé par ' + esc(c.demandePar || '?') + ' le ' + fr(c.dateDemande) + '</span></span>' +
+        '<span class="muted small">demandé par ' + esc(c.demandePar || '?') + ' le ' + fr(c.dateDemande) + (c.fournisseur ? ' · <b>' + esc(c.fournisseur) + '</b>' : '') + '</span></span>' +
         (admin ? '<span class="actions"><button class="btn primary small" data-act="commande" data-id="' + d.id + '" data-cmd="' + c.id + '">Commande passée</button>' +
           '<button class="btn ghost small danger" data-act="supprCommande" data-id="' + c.id + '">Retirer</button></span>' : '') + '</div>' +
         '<div style="white-space:pre-line;margin-top:8px">' + esc(c.demande) + '</div>' +
@@ -3310,21 +3322,28 @@
       const d = S.dossier && S.dossier.dossier.id === id ? S.dossier.dossier : parId(id);
       fenetre({
         titre: 'Matériel à commander', sousTitre: esc(nomChantier(d)),
-        corps: '<div class="field"><span>Matériel à commander * <small class="muted">(un article par ligne, avec la quantité)</small></span>' +
-          '<div class="art-lignes">' + [1, 2, 3].map(() => '<input class="art" type="text" placeholder="Ex. : 2 disjoncteurs 16 A" autocomplete="off">').join('') + '</div>' +
+        corps: '<div class="field"><span>Matériel à commander * <small class="muted">(un article par ligne, avec la quantité et le fournisseur)</small></span>' +
+          '<datalist id="liste-fournisseurs">' + fournisseursConnus().map((f) => '<option value="' + esc(f) + '">').join('') + '</datalist>' +
+          '<div class="art-lignes">' + [1, 2, 3].map(() => ligneArticle('Ex. : 2 disjoncteurs 16 A')).join('') + '</div>' +
           '<button type="button" class="link" data-art-plus>+ Ajouter un article</button>' +
-          '<small class="muted">Entrée passe à l\'article suivant. Pour dicter, touchez le micro du clavier.</small></div>' +
+          '<small class="muted">Une commande est préparée par fournisseur. Pour dicter, touchez le micro du clavier.</small></div>' +
           champ('Précision (facultatif)', input('commentaire', '', 'text', 'placeholder="Ex. : besoin pour jeudi, à livrer sur le chantier"')) +
           '<p class="muted small">Un mail part tout de suite à l\'administrateur. La demande reste visible dans le chantier jusqu\'à la commande puis la réception.</p>',
         bouton: 'Envoyer la demande', classe: 'orange',
         apres: (form) => {
           const zone = form.querySelector('.art-lignes');
           const ajouter = () => {
-            const i = document.createElement('input');
-            i.className = 'art'; i.type = 'text'; i.placeholder = 'Autre article'; i.autocomplete = 'off';
-            zone.appendChild(i); i.focus();
+            zone.insertAdjacentHTML('beforeend', ligneArticle('Autre article'));
+            // le même fournisseur que la ligne d'au-dessus, pour aller vite
+            const fs = zone.querySelectorAll('.art-fourn');
+            if (fs.length > 1) fs[fs.length - 1].value = fs[fs.length - 2].value;
+            zone.lastElementChild.querySelector('.art').focus();
           };
           form.querySelector('[data-art-plus]').onclick = ajouter;
+          zone.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-art-retirer]');
+            if (b && zone.children.length > 1) b.closest('.art-ligne').remove();
+          });
           zone.addEventListener('keydown', (e) => {
             if (e.key !== 'Enter' || !e.target.classList.contains('art')) return;
             e.preventDefault();
@@ -3334,9 +3353,12 @@
           });
         },
         valider: async (v, form) => {
-          const demande = Array.from(form.querySelectorAll('.art')).map((i) => i.value.trim()).filter(Boolean).join('\n');
-          if (!demande) throw new Error('Écrivez au moins un article.');
-          await agir('demanderMateriel', { dossierId: d.id, demande, commentaire: v.commentaire }, 'Demande envoyée à l\'administrateur');
+          const lignes = Array.from(form.querySelectorAll('.art-ligne')).map((l) => ({
+            article: l.querySelector('.art').value.trim(), fournisseur: l.querySelector('.art-fourn').value.trim()
+          })).filter((l) => l.article);
+          if (!lignes.length) throw new Error('Écrivez au moins un article.');
+          if (lignes.some((l) => !l.fournisseur)) throw new Error('Indiquez le fournisseur de chaque article.');
+          await agir('demanderMateriel', { dossierId: d.id, lignes, commentaire: v.commentaire }, 'Demande envoyée à l\'administrateur');
           if (S.dossier && S.dossier.dossier.id === d.id) await chargerDossier(d.id);
         }
       });

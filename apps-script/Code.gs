@@ -1030,6 +1030,37 @@ function modifierCommande_(d, user) {
  */
 function demanderMateriel_(d, user) {
   const dos = dossierOuErreur_(d.dossierId);
+  // Nouvelle saisie : une liste d'articles, chacun avec son fournisseur → une demande par fournisseur, un seul mail
+  if (Array.isArray(d.lignes)) {
+    const groupes = {}, ordre = [];
+    d.lignes.forEach(function (l) {
+      const art = String(l.article || '').trim(), four = String(l.fournisseur || '').trim();
+      if (!art) return;
+      if (!four) throw erreur_('Indiquez le fournisseur de chaque article.');
+      const cle = four.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+      if (!groupes[cle]) { groupes[cle] = { fournisseur: four, articles: [] }; ordre.push(cle); }
+      groupes[cle].articles.push(art);
+    });
+    if (!ordre.length) throw erreur_('Écrivez la liste du matériel.');
+    const maintenant = horodatage_(new Date());
+    let premier = '';
+    const blocs = ordre.map(function (cle) {
+      const g = groupes[cle], id = nouvelId_('C');
+      if (!premier) premier = id;
+      insert_('Commandes', {
+        id: id, dossierId: dos.id, statut: 'demandee', demande: g.articles.join('\n'), fournisseur: g.fournisseur,
+        demandePar: user.nom || user.email, dateDemande: jour_(new Date()), commentaire: d.commentaire || '', demo: dos.demo, creeLe: maintenant
+      });
+      return g.fournisseur + ' :\n' + g.articles.map(function (a) { return '- ' + a; }).join('\n');
+    });
+    const resume = blocs.join('\n\n');
+    log_(dos.id, user, 'Matériel demandé (' + ordre.length + ' fournisseur' + (ordre.length > 1 ? 's' : '') + ')', resume.slice(0, 160));
+    const vars = varsDossier_(dos);
+    vars.demande_par = user.nom || user.email;
+    vars.liste_materiel = resume + (d.commentaire ? '\n\n' + d.commentaire : '');
+    envoyerMaintenant_('materiel_demande', vars, dos.id, 'materiel_demande|' + premier);
+    return premier;
+  }
   const liste = String(d.demande || '').trim();
   if (!liste) throw erreur_('Écrivez la liste du matériel.');
   const id = nouvelId_('C');
