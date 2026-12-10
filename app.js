@@ -2878,7 +2878,7 @@
           '« Parler » écrit ce que vous dites (relisez et corrigez). « Enregistrer un vocal » joint votre voix telle quelle.') +
         champ('Chantier concerné *', '<input type="search" data-savq placeholder="Chercher : client, chantier, commune…" autocomplete="off">' +
           '<select name="dossierId" size="5" data-savliste><option value="">— Chantier pas dans la liste —</option>' + chantiers.map(option).join('') + '</select>') +
-        '<div data-savlibre hidden>' + champ('Nom du client *', input('clientNom', '')) + champ('Téléphone', input('clientTel', '', 'tel')) + champ('Adresse', input('clientAdresse', '') + '<div class="actions" style="margin-top:6px"><button type="button" class="btn small" data-geo-adresse>📍 Utiliser ma position</button></div>') + '</div>' +
+        '<div data-savlibre hidden>' + champ('Nom du client *', input('clientNom', '')) + champ('Téléphone', input('clientTel', '', 'tel')) + champ('Adresse', input('clientAdresse', '') + '<div class="actions" style="margin-top:6px"><button type="button" class="btn small" data-geo-adresse>Je suis sur place : enregistrer ma position</button></div>') + '</div>' +
         '<div class="field"><span>Urgence</span><div class="choices" role="radiogroup">' +
         '<label><input type="radio" name="urgence" value="bloquant"><span>Urgent</span></label>' +
         '<label><input type="radio" name="urgence" value="genant" checked><span>Gênant</span></label>' +
@@ -3693,7 +3693,7 @@
         titre: 'Nouveau dossier', sousTitre: 'Pour un client qui n\'a pas de rendez-vous dans l\'agenda.',
         corps: champ('Nom du client *', input('client', '')) +
           champ('Date du contact', input('dateRdv', today(), 'date')) +
-          champ('Lieu', input('lieu', '') + '<div class="actions" style="margin-top:6px"><button type="button" class="btn small" data-geo-lieu>📍 Utiliser ma position</button></div>',
+          champ('Lieu', input('lieu', '') + '<div class="actions" style="margin-top:6px"><button type="button" class="btn small" data-geo-lieu>Je suis sur place : enregistrer ma position</button></div>',
             'Tapez l\'adresse, ou touchez le bouton quand vous êtes sur place.') +
           champ('Notes', '<textarea name="notes" rows="3" placeholder="Ce que veut le client…"></textarea>') +
           champ('Numéro de devis', input('numDevis', ''), 'Seulement si le devis est déjà envoyé. Le dossier passera alors directement en « Devis envoyé ».'),
