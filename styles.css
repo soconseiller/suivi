@@ -137,6 +137,10 @@ a.item-title:hover { color: var(--navy); text-decoration: underline; }
 .pill.red { background: var(--red-soft); color: var(--red); }
 .pill.green { background: var(--green-soft); color: var(--green); }
 .pill.amber { background: var(--amber-soft); color: var(--amber); }
+.pill.blue { background: #e3edf9; color: #1f5a99; }
+.cmd-ligne { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 10px; margin-bottom: 10px; display: grid; gap: 8px; }
+.cmd-haut { display: flex; gap: 8px; align-items: center; }
+.cmd-haut select { flex: 1; min-width: 0; }
 .pill.grey { background: #EEF0F3; color: var(--muted); }
 
 /* Avancement */

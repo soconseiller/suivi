@@ -220,7 +220,7 @@ const MAILS_DEFAUT = [
  */
 const MODULES = {
   materiel: { nom: 'Commande de matériel', mails: ['commande_materiel', 'materiel_demande', 'livraison', 'reception', 'reception_nc'],
-    actions: ['ajouterCommande', 'modifierCommande', 'demanderMateriel', 'receptionCommande', 'annulerReception'] },
+    actions: ['ajouterCommande', 'ajouterCommandes', 'modifierCommande', 'demanderMateriel', 'receptionCommande', 'annulerReception'] },
   pv: { nom: 'PV de réception', mails: ['pv_reserves'], actions: ['enregistrerPV'] },
   discussion: { nom: 'Discussion des chantiers', mails: ['nouveau_message'], actions: ['commentaire'] },
   documents: { nom: 'Documents des chantiers', mails: [], actions: [] },
@@ -626,6 +626,7 @@ function router_(action, d, user) {
     devisFait: function () { return devisFait_(d, user); },
     reponseClient: function () { return reponseClient_(d, user); },
     ajouterCommande: function () { return ajouterCommande_(d, user); },
+    ajouterCommandes: function () { return ajouterCommandes_(d, user); },
     modifierCommande: function () { return modifierCommande_(d, user); },
     demanderMateriel: function () { return demanderMateriel_(d, user); },
     envoyerFichier: function () { return envoyerFichier_(d, user); },
@@ -966,6 +967,22 @@ function ajouterCommande_(d, user) {
   if (dos.etape === 'commande') patch.etape = 'materiel';
   majDossier_(d.dossierId, patch);
   log_(d.dossierId, user, 'Commande matériel', d.fournisseur + ' – livraison le ' + formatFr_(d.dateLivraison));
+}
+
+/** Plusieurs commandes d'un coup : d.lignes = [{dossierId, chantier, fournisseur, dateCommande, dateLivraison, commentaire}] */
+function ajouterCommandes_(d, user) {
+  const lignes = d.lignes || [];
+  if (!lignes.length) throw erreur_('Aucune commande à enregistrer.');
+  if (lignes.length > 30) throw erreur_('30 commandes au maximum à la fois.');
+  // On contrôle tout avant d'enregistrer, pour ne rien enregistrer à moitié
+  lignes.forEach(function (l, i) {
+    if (!l.dossierId) throw erreur_('Ligne ' + (i + 1) + ' : choisissez le chantier.');
+    dossierOuErreur_(l.dossierId);
+    if (!l.fournisseur) throw erreur_('Ligne ' + (i + 1) + ' : indiquez le fournisseur.');
+    if (!l.dateLivraison) throw erreur_('Ligne ' + (i + 1) + ' : indiquez la date de livraison.');
+  });
+  lignes.forEach(function (l) { ajouterCommande_(l, user); });
+  return lignes.length;
 }
 
 function modifierCommande_(d, user) {

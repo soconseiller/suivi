@@ -277,6 +277,12 @@
   /* Réception du matériel (une par commande fournisseur) */
   const LIB_RECEP = { '': 'À réceptionner', conforme: 'Reçu conforme', non_conforme: 'Non conforme', partielle: 'Reçu en partie' };
   const recepOuverte = (c) => c.receptionStatut !== 'conforme';
+  /* Les trois états d'une commande : à commander → Commandée → Reçue */
+  function pillCmd(c) {
+    if (c.statut === 'demandee') return '<span class="pill amber">À commander</span>';
+    if (c.receptionStatut === 'conforme') return '<span class="pill green">Reçue</span>';
+    return '<span class="pill blue">Commandée</span>';
+  }
   function pillRecep(c) {
     const st = c.receptionStatut || '';
     const cls = { conforme: 'green', non_conforme: 'red', partielle: 'amber' }[st] || (c.dateLivraison && c.dateLivraison <= today() ? 'amber' : 'grey');
@@ -741,19 +747,22 @@
         titre: nomChantier(d) + ' · ' + c.fournisseur,
         late: mode === 'recep' ? (nc || enRetard.reception(c)) : false,
         lateLabel: nc ? 'à traiter' : 'réception en retard',
-        meta: ['Commandé le ' + fr(c.dateCommande), 'Livraison ' + fr(c.dateLivraison, true) + ' (' + relatif(c.dateLivraison) + ')', pillRecep(c)],
+        meta: [pillCmd(c), 'Commandé le ' + fr(c.dateCommande), 'Livraison ' + fr(c.dateLivraison, true) + ' (' + relatif(c.dateLivraison) + ')', pillRecep(c)],
         note: (c.demande ? 'Demandé : ' + c.demande + '\n' : '') + (c.receptionCommentaire && c.receptionStatut ? 'Réception : ' + c.receptionCommentaire + '\n' : '') + (c.commentaire || ''),
         actions: btnRecep(c, mode === 'recep' ? 'primary' : '') + '<button class="btn ghost" data-act="modifCommande" data-id="' + c.id + '">Modifier</button>'
       });
     };
-    return '<div class="page-head"><div><h1>Devis validé</h1><p>Matériel à commander, demandes des techniciens, réceptions et livraisons à venir.</p></div></div>' +
+    const recues = S.data.commandes.filter((c) => passee(c) && c.receptionStatut === 'conforme' && ouvert(parId(c.dossierId)))
+      .sort((a, b) => ((b.dateReception || '') > (a.dateReception || '') ? 1 : -1)).slice(0, 15);
+    return '<div class="page-head"><div><h1>Devis validé</h1><p>Matériel à commander, demandes des techniciens, réceptions et livraisons à venir.</p></div>' +
+      '<div class="actions"><button class="btn primary" data-act="commandesMulti">Saisir plusieurs commandes</button></div></div>' +
       '<h2 class="section-title">Demandes des techniciens (' + demandes.length + ')</h2>' +
       (demandes.length ? '<div class="list">' + demandes.map((c) => {
         const d = parId(c.dossierId);
         return ligne(d, {
           titre: nomChantier(d) + ' · matériel demandé',
           late: enRetard.demande(c), lateLabel: 'en attente',
-          meta: ['Par ' + esc(c.demandePar || '?'), 'le ' + fr(c.dateDemande)],
+          meta: [pillCmd(c), 'Par ' + esc(c.demandePar || '?'), 'le ' + fr(c.dateDemande)],
           note: c.demande + (c.commentaire ? '\n' + c.commentaire : ''),
           actions: '<button class="btn primary" data-act="commande" data-id="' + d.id + '" data-cmd="' + c.id + '">Commande passée</button>' +
             '<button class="btn ghost danger" data-act="supprCommande" data-id="' + c.id + '">Retirer</button>'
@@ -762,13 +771,18 @@
       '<h2 class="section-title">Devis validés : matériel à commander (' + aCommander.length + ')</h2>' +
       (aCommander.length ? '<div class="list">' + aCommander.map((d) => ligne(d, {
         late: enRetard.materiel(d),
-        meta: ['Devis ' + esc(d.numDevis), 'Validé le ' + fr(d.dateValidation), d.numCommande ? 'Commande ' + esc(d.numCommande) : '<span class="pill amber">N° de commande à saisir</span>'],
+        meta: ['<span class="pill amber">À commander</span>', 'Devis ' + esc(d.numDevis), 'Validé le ' + fr(d.dateValidation), d.numCommande ? 'Commande ' + esc(d.numCommande) : '<span class="pill amber">N° de commande à saisir</span>'],
         actions: '<button class="btn primary" data-act="commande" data-id="' + d.id + '">Commande passée</button>', retour: true
       })).join('') + '</div>' : vide('Rien à commander.')) +
       '<h2 class="section-title">Réceptions à valider (' + receptions.length + ')</h2>' +
       (receptions.length ? '<div class="list">' + receptions.map((c) => cmdLigne(c, 'recep')).join('') + '</div>' : vide('Aucune réception en attente.')) +
       '<h2 class="section-title">Livraisons à venir (' + livraisons.length + ')</h2>' +
-      (livraisons.length ? '<div class="list">' + livraisons.map((c) => cmdLigne(c, 'avenir')).join('') + '</div>' : vide('Aucune livraison prévue.'));
+      (livraisons.length ? '<div class="list">' + livraisons.map((c) => cmdLigne(c, 'avenir')).join('') + '</div>' : vide('Aucune livraison prévue.')) +
+      '<h2 class="section-title">Reçues récemment (' + recues.length + ')</h2>' +
+      (recues.length ? '<div class="list">' + recues.map((c) => {
+        const d = parId(c.dossierId);
+        return ligne(d, { titre: nomChantier(d) + ' · ' + c.fournisseur, meta: [pillCmd(c), c.dateReception ? 'Reçue le ' + fr(c.dateReception) : '', 'Commandée le ' + fr(c.dateCommande)] });
+      }).join('') + '</div>' : vide('Aucune commande reçue pour le moment.'));
   }
 
   function vuePlanning() {
@@ -3065,6 +3079,51 @@
         }
       });
     },
+    /** Plusieurs commandes d'affilée dans une même fenêtre */
+    commandes(idDepart) {
+      const choix = S.data.dossiers.filter((d) => ['commande', 'materiel', 'planifie', 'en_cours'].indexOf(d.etape) >= 0)
+        .sort((a, b) => (a.etape === 'commande' ? 0 : 1) - (b.etape === 'commande' ? 0 : 1) || nomChantier(a).localeCompare(nomChantier(b)));
+      if (!choix.length) { toast('Aucun chantier en cours de commande.'); return; }
+      const ligneCmd = (dossierId) => '<div class="cmd-ligne">' +
+        '<div class="cmd-haut"><select name="c_dossier" aria-label="Chantier">' + choix.map((d) => '<option value="' + d.id + '"' + (d.id === dossierId ? ' selected' : '') + '>' +
+          esc(nomChantier(d)) + (d.chantier ? ' · ' + esc(nomClient(d)) : '') + (d.numCommande ? ' · ' + esc(d.numCommande) : '') + '</option>').join('') + '</select>' +
+        '<button type="button" class="btn ghost danger" data-retirer-cmd aria-label="Retirer cette commande">✕</button></div>' +
+        '<div class="row2"><input type="text" name="c_fournisseur" placeholder="Fournisseur *" aria-label="Fournisseur">' +
+        '<input type="date" name="c_livraison" aria-label="Livraison prévue le" title="Livraison prévue le *"></div>' +
+        '<div class="row2"><input type="date" name="c_date" value="' + today() + '" aria-label="Commandé le" title="Commandé le">' +
+        '<input type="text" name="c_commentaire" placeholder="Commentaire (facultatif)" aria-label="Commentaire"></div></div>';
+      let dernier = idDepart || choix[0].id;
+      fenetre({
+        titre: 'Saisir plusieurs commandes', sousTitre: 'Une ligne par commande passée. Choisissez le chantier, le fournisseur et la date de livraison prévue.',
+        corps: '<div id="cmd-lignes">' + ligneCmd(dernier) + '</div>' +
+          '<p style="margin:10px 0 0"><button type="button" class="btn" data-ajout-cmd>+ Ajouter une commande</button></p>',
+        bouton: 'Enregistrer les commandes',
+        apres: (form) => {
+          const zone = form.querySelector('#cmd-lignes');
+          form.querySelector('[data-ajout-cmd]').onclick = () => {
+            const sel = zone.querySelectorAll('[name=c_dossier]');
+            dernier = sel.length ? sel[sel.length - 1].value : dernier;
+            zone.insertAdjacentHTML('beforeend', ligneCmd(dernier));
+            const f = zone.querySelectorAll('[name=c_fournisseur]'); f[f.length - 1].focus();
+          };
+          zone.onclick = (ev) => {
+            const b = ev.target.closest('[data-retirer-cmd]');
+            if (b && zone.children.length > 1) b.closest('.cmd-ligne').remove();
+          };
+        },
+        valider: async (v, form) => {
+          const lignes = Array.from(form.querySelectorAll('.cmd-ligne')).map((l) => {
+            const val = (n) => (l.querySelector('[name=' + n + ']').value || '').trim();
+            const d = parId(val('c_dossier'));
+            return { dossierId: d.id, chantier: d.chantier || nomClient(d), fournisseur: val('c_fournisseur'), dateCommande: val('c_date'), dateLivraison: val('c_livraison'), commentaire: val('c_commentaire') };
+          });
+          lignes.forEach((l, i) => {
+            if (!l.fournisseur || !l.dateLivraison) throw new Error('Commande ' + (i + 1) + ' : le fournisseur et la date de livraison sont obligatoires.');
+          });
+          await agir('ajouterCommandes', { lignes }, lignes.length + (lignes.length > 1 ? ' commandes enregistrées' : ' commande enregistrée'));
+        }
+      });
+    },
     /** Bouton « Matériel à commander » : la liste part à l'administrateur et reste dans le chantier */
     demandeMateriel(id) {
       const d = S.dossier && S.dossier.dossier.id === id ? S.dossier.dossier : parId(id);
@@ -3540,6 +3599,7 @@
       () => agir('ignorer', { id: el.dataset.id }, 'Rendez-vous ignoré')),
     reponse: (el) => FORMS.reponse(el.dataset.id),
     commande: (el) => FORMS.commande(el.dataset.id, el.dataset.cmd),
+    commandesMulti: (el) => FORMS.commandes(el.dataset.id),
     demandeMateriel: (el) => FORMS.demandeMateriel(el.dataset.id),
     adresse: (el) => FORMS.adresse(el.dataset.id),
     position: (el) => essayer(async () => {
