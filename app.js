@@ -68,7 +68,8 @@
   const desactive = (lib) => '<div class="empty">La partie « ' + lib + ' » est désactivée. ' + (estAdmin() ? '<a href="#/reglages">La réactiver dans les réglages</a>' : '') + '</div>';
   const mailCfg = (cle) => (S.data.mails || []).find((m) => m.cle === cle) || {};
   const delai = (cle) => Number(mailCfg(cle).delaiJours || 0);
-  const nomClient = (d) => d.client || d.titreRdv || 'Sans nom';
+  // Chantier par tranches : le nom de la tranche suit le nom du client partout (listes, fiches, fenêtres)
+  const nomClient = (d) => (d.client || d.titreRdv || 'Sans nom') + (d.trancheNom ? ' – ' + d.trancheNom : '');
   const nomChantier = (d) => d.chantier || nomClient(d);
   const parId = (id) => S.data.dossiers.find((d) => d.id === id);
   const estAdmin = () => S.data && S.data.user.role === 'admin';
@@ -933,7 +934,7 @@
 
     const retour = { devis_a_faire: ['#/devis', 'Devis à faire'], devis_envoye: ['#/relances', 'Relances clients'], commande: mod('materiel') ? ['#/commandes', 'Devis validé'] : ['#/planning', 'Planning'], materiel: ['#/planning', 'Planning'], planifie: ['#/planning', 'Planning'], en_cours: ['#/planning', 'Planning'], termine: ['#/facturer', 'À facturer'] }[d.etape] || ['#/archives', 'Archives'];
     return '<a class="back" href="' + retour[0] + '">← ' + retour[1] + '</a>' +
-      '<div class="page-head"><div><h1>' + esc(nomClient(d)) + '</h1><p>' + pillEtape(d) + (d.chantier ? ' · ' + esc(d.chantier) : '') + (d.demo === 'oui' ? ' · <span class="pill grey">démo</span>' : '') + '</p></div>' +
+      '<div class="page-head"><div><h1>' + esc(nomClient(d)) + '</h1><p>' + pillEtape(d) + (d.chantier && d.chantier !== nomClient(d) ? ' · ' + esc(d.chantier) : '') + (d.demo === 'oui' ? ' · <span class="pill grey">démo</span>' : '') + '</p></div>' +
       '<div class="actions">' + actions + '<button class="btn" data-act="modifier" data-id="' + d.id + '">Modifier</button>' +
       (mod('sav') && d.dateValidation ? '<button class="btn" data-act="savNouveau" data-id="' + d.id + '">🎙️ SAV</button><button class="btn" data-act="savLienDossier" data-id="' + d.id + '">Lien SAV pour le client</button>' : '') +
       btnRetour(d) + '</div></div>' +
@@ -3413,7 +3414,7 @@
       if (!choix.length) { toast('Aucun chantier en cours de commande.'); return; }
       const ligneCmd = (dossierId) => '<div class="cmd-ligne">' +
         '<div class="cmd-haut"><select name="c_dossier" aria-label="Chantier">' + choix.map((d) => '<option value="' + d.id + '"' + (d.id === dossierId ? ' selected' : '') + '>' +
-          esc(nomChantier(d)) + (d.chantier ? ' · ' + esc(nomClient(d)) : '') + (d.numCommande ? ' · ' + esc(d.numCommande) : '') + '</option>').join('') + '</select>' +
+          esc(nomChantier(d)) + (d.chantier && d.chantier !== nomClient(d) ? ' · ' + esc(nomClient(d)) : '') + (d.numCommande ? ' · ' + esc(d.numCommande) : '') + '</option>').join('') + '</select>' +
         '<button type="button" class="btn ghost danger" data-retirer-cmd aria-label="Retirer cette commande">✕</button></div>' +
         '<div class="row2"><input type="text" name="c_fournisseur" placeholder="Fournisseur *" aria-label="Fournisseur">' +
         '<input type="date" name="c_livraison" aria-label="Livraison prévue le" title="Livraison prévue le *"></div>' +
@@ -3777,7 +3778,7 @@
     /** Suppression d'un ou plusieurs dossiers complets, avec double confirmation */
     suppression(dossiers) {
       const n = dossiers.length;
-      const liste = dossiers.slice(0, 12).map((d) => '<li>' + esc(nomClient(d)) + (d.chantier ? ' – ' + esc(d.chantier) : '') + ' <span class="muted small">(' + esc(ETAPES()[d.etape] || d.etape) + ')</span></li>').join('') +
+      const liste = dossiers.slice(0, 12).map((d) => '<li>' + esc(nomClient(d)) + (d.chantier && d.chantier !== nomClient(d) ? ' – ' + esc(d.chantier) : '') + ' <span class="muted small">(' + esc(ETAPES()[d.etape] || d.etape) + ')</span></li>').join('') +
         (n > 12 ? '<li class="muted">… et ' + (n - 12) + ' autre(s)</li>' : '');
       fenetre({
         titre: n > 1 ? 'Supprimer ' + n + ' dossiers ?' : 'Supprimer ce dossier ?',
