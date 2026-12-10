@@ -531,3 +531,7 @@ canvas.signature { display: block; width: 100%; height: auto; aspect-ratio: 600 
 .ts-photos img { height: 84px; width: auto; border-radius: 8px; display: block; }
 .raf-liste li { flex-wrap: wrap; gap: 4px 10px; }
 .raf-fait .check span { text-decoration: line-through; opacity: .6; }
+
+/* Saisie de plusieurs articles (demande de matériel) */
+.art-lignes{display:grid;gap:8px;margin:6px 0}
+.art-lignes .art{width:100%}

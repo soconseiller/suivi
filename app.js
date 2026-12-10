@@ -3310,13 +3310,33 @@
       const d = S.dossier && S.dossier.dossier.id === id ? S.dossier.dossier : parId(id);
       fenetre({
         titre: 'Matériel à commander', sousTitre: esc(nomChantier(d)),
-        corps: champ('Liste du matériel *', '<textarea name="demande" rows="6" placeholder="Une ligne par article, avec la quantité.\nEx. : 2 disjoncteurs 16 A\n25 m de câble R2V 3G2,5"></textarea>', 'Pour dicter, touchez le micro du clavier.') +
+        corps: '<div class="field"><span>Matériel à commander * <small class="muted">(un article par ligne, avec la quantité)</small></span>' +
+          '<div class="art-lignes">' + [1, 2, 3].map(() => '<input class="art" type="text" placeholder="Ex. : 2 disjoncteurs 16 A" autocomplete="off">').join('') + '</div>' +
+          '<button type="button" class="link" data-art-plus>+ Ajouter un article</button>' +
+          '<small class="muted">Entrée passe à l\'article suivant. Pour dicter, touchez le micro du clavier.</small></div>' +
           champ('Précision (facultatif)', input('commentaire', '', 'text', 'placeholder="Ex. : besoin pour jeudi, à livrer sur le chantier"')) +
           '<p class="muted small">Un mail part tout de suite à l\'administrateur. La demande reste visible dans le chantier jusqu\'à la commande puis la réception.</p>',
         bouton: 'Envoyer la demande', classe: 'orange',
-        valider: async (v) => {
-          if (!v.demande) throw new Error('Écrivez la liste du matériel.');
-          await agir('demanderMateriel', { dossierId: d.id, demande: v.demande, commentaire: v.commentaire }, 'Demande envoyée à l\'administrateur');
+        apres: (form) => {
+          const zone = form.querySelector('.art-lignes');
+          const ajouter = () => {
+            const i = document.createElement('input');
+            i.className = 'art'; i.type = 'text'; i.placeholder = 'Autre article'; i.autocomplete = 'off';
+            zone.appendChild(i); i.focus();
+          };
+          form.querySelector('[data-art-plus]').onclick = ajouter;
+          zone.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' || !e.target.classList.contains('art')) return;
+            e.preventDefault();
+            const tous = Array.from(zone.querySelectorAll('.art'));
+            const suivant = tous[tous.indexOf(e.target) + 1];
+            if (suivant) suivant.focus(); else ajouter();
+          });
+        },
+        valider: async (v, form) => {
+          const demande = Array.from(form.querySelectorAll('.art')).map((i) => i.value.trim()).filter(Boolean).join('\n');
+          if (!demande) throw new Error('Écrivez au moins un article.');
+          await agir('demanderMateriel', { dossierId: d.id, demande, commentaire: v.commentaire }, 'Demande envoyée à l\'administrateur');
           if (S.dossier && S.dossier.dossier.id === d.id) await chargerDossier(d.id);
         }
       });
