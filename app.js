@@ -1109,7 +1109,8 @@
       let ph = [];
       try { ph = JSON.parse(x.photos || '[]'); } catch (e) { ph = []; }
       return '<li class="ts-item"><div class="actions" style="align-items:center;justify-content:space-between"><span class="pill ' + (LIB_TS[x.statut] || LIB_TS.demande)[1] + '">' + (LIB_TS[x.statut] || LIB_TS.demande)[0] + '</span>' +
-        '<span class="muted small">' + fr(x.dateDemande) + ' · ' + esc(x.demandePar) + '</span></div>' +
+        '<span class="muted small">' + fr(x.dateDemande) + ' · saisi par ' + esc(x.demandePar) + '</span></div>' +
+        (x.demandeur ? '<div class="small" style="margin-top:6px"><strong>Demandeur :</strong> ' + esc(x.demandeur) + (x.signature ? ' · <a href="' + lienDrive(x.signature) + '" target="_blank" rel="noopener">✍️ signature</a>' : '') + '</div>' : '') +
         '<div style="white-space:pre-line;margin:6px 0">' + esc(x.description) + '</div>' +
         (x.estimation ? '<div class="small"><strong>Estimation :</strong> ' + euros(Number(x.estimation)) + ' HT</div>' : '') +
         (ph.length ? '<div class="ts-photos">' + ph.map((id) => '<a class="photo" href="' + lienDrive(id) + '" target="_blank" rel="noopener"><img src="https://drive.google.com/thumbnail?id=' + esc(id) + '&sz=w320" alt="Photo" loading="lazy"></a>').join('') + '</div>' : '') +
@@ -3176,17 +3177,24 @@
     /** Travaux supplémentaires : description, estimation et photos ; un mail part à l'administrateur */
     tsNouveau(id) {
       const d = S.dossier && S.dossier.dossier.id === id ? S.dossier.dossier : parId(id);
+      let padTS = null;
       fenetre({
         titre: 'Travaux supplémentaires', sousTitre: esc(nomChantier(d)),
-        corps: champ('Que faut-il faire en plus ? *', '<textarea name="description" rows="4" placeholder="Décrivez ce que le client demande ou ce qui est nécessaire…"></textarea>', 'Pour dicter, touchez le micro du clavier.') +
+        corps: champ('Nom du demandeur (client) *', input('demandeur', nomClient(d)), 'La personne qui demande ces travaux et qui va signer.') +
+          champ('Que faut-il faire en plus ? *','<textarea name="description" rows="4" placeholder="Décrivez ce que le client demande ou ce qui est nécessaire…"></textarea>', 'Pour dicter, touchez le micro du clavier.') +
           champ('Estimation en € HT (facultatif)', '<input type="number" name="estimation" min="0" step="0.01" inputmode="decimal" placeholder="Ex. : 350">') +
           '<div class="field"><span>Photos (facultatif)</span><div class="actions">' +
           '<label class="btn small">📷 Prendre une photo<input type="file" name="tsCam" accept="image/*" capture="environment" hidden></label>' +
           '<label class="btn small">🖼️ Galerie<input type="file" name="tsGal" accept="image/*" multiple hidden></label></div>' +
           '<small data-ts-photos>Aucune photo choisie.</small></div>' +
+          '<div class="field"><span>Signature du demandeur *</span><canvas class="signature" data-sig="ts" width="600" height="220" aria-label="Zone de signature du demandeur"></canvas>' +
+          '<button type="button" class="link" data-sig-effacer>Effacer et recommencer</button>' +
+          '<small class="muted">En signant, le demandeur confirme les travaux décrits ci-dessus.</small></div>' +
           '<p class="muted small">Un mail part tout de suite à l\'administrateur, qui acceptera ou refusera.</p>',
         bouton: 'Envoyer la demande', classe: 'orange',
         apres: (form) => {
+          padTS = padSignature(form.querySelector('[data-sig=ts]'));
+          form.querySelector('[data-sig-effacer]').onclick = () => padTS.effacer();
           const maj = () => {
             const n = ['tsCam', 'tsGal'].reduce((t, k) => t + form.querySelector('[name=' + k + ']').files.length, 0);
             form.querySelector('[data-ts-photos]').textContent = n ? n + ' photo' + (n > 1 ? 's' : '') + ' choisie' + (n > 1 ? 's' : '') + '.' : 'Aucune photo choisie.';
@@ -3194,9 +3202,11 @@
           form.querySelectorAll('input[type=file]').forEach((i) => { i.onchange = maj; });
         },
         valider: async (v, form) => {
+          if (!v.demandeur) throw new Error('Indiquez le nom du demandeur.');
           if (!v.description) throw new Error('Décrivez les travaux supplémentaires.');
+          if (padTS.vide()) throw new Error('Le demandeur doit signer dans le cadre.');
           const fichiers = [].concat(...['tsCam', 'tsGal'].map((k) => Array.from(form.querySelector('[name=' + k + ']').files || [])));
-          const r = await agir('tsCreer', { dossierId: id, description: v.description, estimation: v.estimation });
+          const r = await agir('tsCreer', { dossierId: id, description: v.description, estimation: v.estimation, demandeur: v.demandeur, signature: padTS.png() });
           const tsId = r && r.resultat;
           let echec = 0;
           for (const f of fichiers) {

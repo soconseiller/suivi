@@ -51,7 +51,7 @@ const SCHEMA = {
   // statut : demandee (liste envoyée par un technicien) → commandee (fournisseur et livraison saisis)
   // Travaux supplémentaires demandés depuis le chantier (statut : demande → accepte | refuse) ; photos : liste JSON d'identifiants Drive
   TravauxSupp: ['id', 'dossierId', 'description', 'estimation', 'statut', 'demandePar', 'demandeEmail', 'dateDemande',
-    'decisionPar', 'dateDecision', 'motif', 'photos', 'creeLe', 'demo'],
+    'decisionPar', 'dateDecision', 'motif', 'photos', 'creeLe', 'demo', 'demandeur', 'signature'],
   // Reste à faire en fin de chantier (source : saisie | pv) ; fait = oui quand c'est coché
   ResteAFaire: ['id', 'dossierId', 'libelle', 'source', 'fait', 'faitPar', 'faitLe', 'creePar', 'creeLe', 'demo'],
   Commandes: ['id', 'dossierId', 'statut', 'demande', 'demandePar', 'dateDemande', 'fournisseur', 'dateCommande',
@@ -2050,16 +2050,25 @@ function tsCreer_(d, user) {
     if (isNaN(n) || n < 0) throw erreur_('Estimation invalide.');
     estimation = String(Math.round(n * 100) / 100);
   }
+  const demandeur = String(d.demandeur || '').trim();
+  if (!demandeur) throw erreur_('Indiquez le nom de la personne qui demande ces travaux.');
+  const m = /^data:image\/png;base64,([A-Za-z0-9+\/=]+)$/.exec(String(d.signature || ''));
+  if (!m || m[1].length > 400000) throw erreur_('La signature du demandeur est nécessaire.');
   const id = nouvelId_('TS');
+  let signatureId = '';
+  if (dos.demo !== 'oui') {
+    const blob = Utilities.newBlob(Utilities.base64Decode(m[1]), 'image/png', 'Signature demande travaux supplémentaires ' + id + '.png');
+    signatureId = dossierDrive_(dos).createFile(blob).getId();
+  }
   insert_('TravauxSupp', {
     id: id, dossierId: dos.id, description: description, estimation: estimation, statut: 'demande',
     demandePar: user.nom || user.email, demandeEmail: user.email, dateDemande: jour_(new Date()),
-    decisionPar: '', dateDecision: '', motif: '', photos: '[]', creeLe: horodatage_(new Date()), demo: dos.demo
+    decisionPar: '', dateDecision: '', motif: '', photos: '[]', creeLe: horodatage_(new Date()), demo: dos.demo, demandeur: demandeur, signature: signatureId
   });
-  log_(dos.id, user, 'Travaux supplémentaires demandés', description.slice(0, 120));
+  log_(dos.id, user, 'Travaux supplémentaires demandés par ' + demandeur + ' (signé)', description.slice(0, 120));
   const vars = varsDossier_(dos);
   vars.demande_par = user.nom || user.email;
-  vars.description_ts = description;
+  vars.description_ts = description + '\n\nDemandé et signé par : ' + demandeur;
   vars.estimation_ts = estimation ? estimation.replace('.', ',') + ' € HT' : 'non estimée';
   envoyerMaintenant_('ts_demande', vars, dos.id, 'ts_demande|' + id);
   return id;
