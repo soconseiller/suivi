@@ -1458,7 +1458,7 @@
   function vueTerrain() {
     // Un chantier à 100 % compte comme terminé dans cette liste, même s'il n'est pas encore passé « À facturer »
     const a100 = (d) => (Number(d.avancement) || 0) >= 100;
-    const enCours = S.data.dossiers.filter((d) => ouvert(d) && !a100(d) && ['commande', 'materiel', 'planifie', 'en_cours'].indexOf(d.etape) >= 0)
+    const enCours = S.data.dossiers.filter((d) => ouvert(d) && !a100(d) && (['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)))
       .sort((a, b) => ((a.dateDebut || 'z') < (b.dateDebut || 'z') ? -1 : 1));
     // Chantiers terminés (à 100 %, à facturer ou facturés) : masqués par défaut, du plus récent au plus ancien
     const finDe = (d) => d.dateFinChantier || d.dateCloture || d.dateFin || '';
@@ -1517,7 +1517,7 @@
     const t = today();
     // Comme sur l'écran « Chantiers » : un chantier à 100 % compte comme terminé
     const fini = (d) => d.etape === 'termine' || (Number(d.avancement) || 0) >= 100;
-    const enCours = S.data.dossiers.filter((d) => ouvert(d) && !fini(d) && ['commande', 'materiel', 'planifie', 'en_cours'].indexOf(d.etape) >= 0);
+    const enCours = S.data.dossiers.filter((d) => ouvert(d) && !fini(d) && (['planifie', 'en_cours'].indexOf(d.etape) >= 0 || (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0)));
     const termines = S.data.dossiers.filter((d) => ouvert(d) && fini(d) && (d.etape === 'termine' || ['planifie', 'en_cours', 'commande', 'materiel'].indexOf(d.etape) >= 0));
     const aLui = (d) => (d.techniciens || '').split(',').indexOf(moi()) >= 0;
     const auJour = (d) => interventionsDe(d.id).some((x) => joursPeriode(x).some((j) => j.date === t));
