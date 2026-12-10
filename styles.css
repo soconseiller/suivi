@@ -522,3 +522,12 @@ select[data-savliste] { width: 100%; margin-top: 6px; }
 .doc-val { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; }
 .doc-val-fichiers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .doc-val-f { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+/* Lot 4 : signature, travaux supplémentaires, reste à faire */
+canvas.signature { display: block; width: 100%; height: auto; aspect-ratio: 600 / 220; background: #fff; border: 2px dashed #b9b1a6; border-radius: 10px; touch-action: none; }
+.ts-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ts-item { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 10px 12px; }
+.ts-photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.ts-photos img { height: 84px; width: auto; border-radius: 8px; display: block; }
+.raf-liste li { flex-wrap: wrap; gap: 4px 10px; }
+.raf-fait .check span { text-decoration: line-through; opacity: .6; }

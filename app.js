@@ -961,6 +961,8 @@
         : '<p class="muted">Pas encore planifié.</p>' + (d.tempsPrevu ? '<p class="small">Temps prévu : <strong>' + temps(d.tempsPrevu) + '</strong></p>' : '')) + '</div>' +
       (mod('pv') && (['en_cours', 'termine', 'facture'].indexOf(d.etape) >= 0 || d.pvStatut || (S.dossier.documents || []).some((x) => x.type !== 'devis' && x.type !== 'sav'))
         ? '<div class="card"><h2>PV de réception</h2>' + blocPV(d, S.dossier.documents || []) + '</div>' : '') +
+      (d.dateValidation ? '<div class="card"><h2>Travaux supplémentaires</h2>' + blocTS(d) + '</div>' +
+        '<div class="card"><h2>Reste à faire</h2>' + blocRAF(d) + '</div>' : '') +
       '<div class="card"><h2>Factures</h2>' + (factures.length ? '<ul class="mini-list">' + factures.map((f) =>
         '<li><span>' + (f.type === 'finale' ? 'Facture finale' : 'Intermédiaire ' + esc(f.pourcentage) + ' %') + '<br><span class="muted small">demandée le ' + fr(f.dateDemande) + (f.commentaire ? ' · ' + esc(f.commentaire) : '') + '</span></span>' +
         '<span class="actions" style="justify-content:flex-end">' +
@@ -1081,7 +1083,66 @@
       (d.pvStatut === 'avec_reserves' && d.pvReserves ? '<div class="help" style="white-space:pre-line"><strong>Réserves :</strong> ' + esc(d.pvReserves) + '</div>' : '') +
       (pv.length ? '<div class="docs">' + pv.map(vignette).join('') + '</div>' : '') +
       (res.length ? '<div class="small muted" style="margin:10px 0 6px">Photos des réserves</div><div class="docs">' + res.map(vignette).join('') + '</div>' : '') +
-      '<div class="actions" style="margin-top:10px"><button class="btn" data-act="pv" data-id="' + d.id + '">' + (d.pvStatut || pv.length || res.length ? 'Compléter le PV' : 'Joindre le PV') + '</button></div>';
+      (d.pvClient ? '<p class="muted small" style="margin:0 0 8px">Signé sur place par ' + esc(d.pvClient) + '.</p>' : '') +
+      '<div class="actions" style="margin-top:10px">' +
+        (d.pvStatut ? '' : '<button class="btn primary" data-act="pvSigne" data-id="' + d.id + '">✍️ Faire le PV avec le client</button>') +
+        '<button class="btn" data-act="pv" data-id="' + d.id + '">' + (d.pvStatut || pv.length || res.length ? 'Compléter le PV' : 'Joindre un PV déjà signé') + '</button></div>';
+  }
+
+  /* ---- Travaux supplémentaires (demandés depuis le chantier, acceptés ou refusés par l'administrateur) ---- */
+  const LIB_TS = { demande: ['En attente', 'amber'], accepte: ['Acceptés', 'green'], refuse: ['Refusés', 'red'] };
+  function blocTS(d) {
+    const l = (S.data.travauxSupp || []).filter((x) => x.dossierId === d.id).sort((a, b) => ((a.creeLe || '') < (b.creeLe || '') ? 1 : -1));
+    return (l.length ? '<ul class="ts-liste">' + l.map((x) => {
+      let ph = [];
+      try { ph = JSON.parse(x.photos || '[]'); } catch (e) { ph = []; }
+      return '<li class="ts-item"><div class="actions" style="align-items:center;justify-content:space-between"><span class="pill ' + (LIB_TS[x.statut] || LIB_TS.demande)[1] + '">' + (LIB_TS[x.statut] || LIB_TS.demande)[0] + '</span>' +
+        '<span class="muted small">' + fr(x.dateDemande) + ' · ' + esc(x.demandePar) + '</span></div>' +
+        '<div style="white-space:pre-line;margin:6px 0">' + esc(x.description) + '</div>' +
+        (x.estimation ? '<div class="small"><strong>Estimation :</strong> ' + euros(Number(x.estimation)) + ' HT</div>' : '') +
+        (ph.length ? '<div class="ts-photos">' + ph.map((id) => '<a class="photo" href="' + lienDrive(id) + '" target="_blank" rel="noopener"><img src="https://drive.google.com/thumbnail?id=' + esc(id) + '&sz=w320" alt="Photo" loading="lazy"></a>').join('') + '</div>' : '') +
+        (x.statut !== 'demande' ? '<div class="small muted" style="margin-top:4px">' + (x.statut === 'accepte' ? 'Accepté' : 'Refusé') + ' par ' + esc(x.decisionPar) + ' le ' + fr(x.dateDecision) + (x.motif ? ' · ' + esc(x.motif) : '') + '</div>' : '') +
+        (x.statut === 'demande' && estAdmin() ? '<div class="actions" style="margin-top:8px"><button class="btn green small" data-act="tsDecider" data-id="' + x.id + '" data-decision="accepte">Accepter</button>' +
+          '<button class="btn ghost danger small" data-act="tsDecider" data-id="' + x.id + '" data-decision="refuse">Refuser</button></div>' : '') + '</li>';
+    }).join('') + '</ul>' : '<p class="muted small" style="margin-top:0">Aucune demande pour ce chantier.</p>') +
+      ('<div class="actions" style="margin-top:10px"><button class="btn" data-act="tsNouveau" data-id="' + d.id + '">+ Demander des travaux supplémentaires</button></div>');
+  }
+
+  /* ---- Reste à faire : on coche quand c'est fait ; l'administrateur valide la fin du chantier ---- */
+  function blocRAF(d) {
+    const l = (S.data.resteAFaire || []).filter((x) => x.dossierId === d.id).sort((a, b) => ((a.creeLe || '') < (b.creeLe || '') ? -1 : 1));
+    const ouverts = l.filter((x) => x.fait !== 'oui').length;
+    const modif = true;
+    return '<div class="raf" data-dos="' + d.id + '">' +
+      (l.length ? '<div class="actions" style="align-items:center;margin-bottom:8px"><span class="pill ' + (ouverts ? 'amber' : 'green') + '">' + (ouverts ? ouverts + ' à faire' : 'Tout est fait') + '</span>' +
+        (d.rafValide === 'oui' ? '<span class="pill green">Fin de chantier validée le ' + fr(d.rafValideLe) + '</span>' : '') + '</div>' +
+        '<ul class="mini-list raf-liste">' + l.map((x) => '<li class="' + (x.fait === 'oui' ? 'raf-fait' : '') + '"><label class="check" style="margin:0"><input type="checkbox" data-rafcoche data-id="' + x.id + '"' + (x.fait === 'oui' ? ' checked' : '') + (modif ? '' : ' disabled') + '> <span>' + esc(x.libelle) +
+          (x.source === 'pv' ? ' <span class="pill grey">réserve du PV</span>' : '') + '</span></label>' +
+          '<span class="muted small">' + (x.fait === 'oui' && x.faitPar ? esc(x.faitPar) + ' · ' + fr(x.faitLe) : '') + '</span>' +
+          (modif ? '<button type="button" class="link danger" data-act="rafSuppr" data-id="' + x.id + '">retirer</button>' : '') + '</li>').join('') + '</ul>'
+        : '<p class="muted small" style="margin-top:0">Rien dans la liste. Notez ce qui reste à faire avant la fin du chantier (les réserves d\'un PV s\'ajoutent ici toutes seules).</p>') +
+      (modif ? '<div class="chat-saisie" style="margin-top:8px"><textarea id="raf-txt" rows="2" placeholder="Ce qui reste à faire… (une ligne par élément)" aria-label="Reste à faire"></textarea><button class="btn" data-act="rafAjout" data-id="' + d.id + '">Ajouter</button></div>' : '') +
+      (estAdmin() && l.length && !ouverts && d.rafValide !== 'oui' ? '<div class="actions" style="margin-top:10px"><button class="btn green" data-act="rafValider" data-id="' + d.id + '">Valider la fin du chantier</button></div>' : '') +
+      '</div>';
+  }
+  function majRAF(id) {
+    const d = (S.dossier && S.dossier.dossier.id === id ? Object.assign({}, S.dossier.dossier, (S.data.dossiers.find((x) => x.id === id) || {})) : S.data.dossiers.find((x) => x.id === id));
+    if (!d) return;
+    if (S.dossier && S.dossier.dossier.id === id) { S.dossier.dossier.rafValide = d.rafValide; S.dossier.dossier.rafValideLe = d.rafValideLe; }
+    document.querySelectorAll('.raf[data-dos="' + id + '"]').forEach((el) => { el.outerHTML = blocRAF(d); });
+  }
+
+  /** Zone de signature au doigt (le dessin est exporté en image PNG) */
+  function padSignature(canvas) {
+    const ctx = canvas.getContext('2d');
+    ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
+    canvas.style.touchAction = 'none';
+    let dessine = false, vide = true;
+    const pos = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * canvas.width / r.width, y: (e.clientY - r.top) * canvas.height / r.height }; };
+    canvas.onpointerdown = (e) => { dessine = true; canvas.setPointerCapture(e.pointerId); const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 0.1, p.y + 0.1); ctx.stroke(); vide = false; e.preventDefault(); };
+    canvas.onpointermove = (e) => { if (!dessine) return; const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); e.preventDefault(); };
+    canvas.onpointerup = canvas.onpointercancel = () => { dessine = false; };
+    return { vide: () => vide, effacer: () => { ctx.clearRect(0, 0, canvas.width, canvas.height); vide = true; }, png: () => canvas.toDataURL('image/png') };
   }
 
   /** Réception d'une commande, dans la fiche et sur l'écran chantier */
@@ -1517,9 +1578,20 @@
       '<div class="card"><h2>Localisation</h2>' + blocLocalisation(d) + '</div>' +
       '<div class="card"><h2>Avancement</h2><div class="slider-box"><div class="pct" id="pct-val">' + pct + ' %</div>' +
       '<input type="range" min="0" max="100" step="5" value="' + pct + '" id="pct" aria-label="Avancement du chantier en pourcentage"' + (fini ? ' disabled' : '') + '></div>' +
-      '<p class="muted small" style="text-align:center;margin:4px 0 0">Glissez puis relâchez : c\'est enregistré tout seul.</p></div>' +
+      '<p class="muted small" style="text-align:center;margin:4px 0 0">Glissez puis relâchez : c\'est enregistré tout seul.</p>' +
+      (() => {
+        // Proposition calculée avec les heures passées et les heures prévues (à accepter ou à corriger à la main)
+        const prevu = Number(d.tempsPrevu) || 0, passe = Number(d.tempsPasse) || 0;
+        if (fini || prevu <= 0) return '';
+        const sugg = Math.min(95, Math.max(0, Math.round(passe / prevu * 100 / 5) * 5));
+        return '<div class="note-orange" style="margin-top:10px"><strong>D\'après les heures :</strong> ' + nb(passe) + ' h passées sur ' + nb(prevu) + ' h prévues, soit environ <strong>' + sugg + ' %</strong>.' +
+          (sugg === pct ? ' <span class="muted">C\'est le chiffre actuel.</span>' : ' <button type="button" class="btn small" data-act="pctHeures" data-pct="' + sugg + '">Utiliser ' + sugg + ' %</button>') +
+          '<div class="muted small">Vous pouvez toujours régler le curseur à la main.</div></div>';
+      })() + '</div>' +
       (mod('discussion') ? '<div class="card"><h2>Discussion</h2>' + blocDiscussion(d, commentaires) + '</div>' : '') +
       (mod('materiel') ? '<div class="card"><h2>Matériel</h2>' + blocMateriel(d, commandes || [], false) + '</div>' : '') +
+      '<div class="card"><h2>Travaux supplémentaires</h2>' + blocTS(d) + '</div>' +
+      '<div class="card"><h2>Reste à faire</h2>' + blocRAF(d) + '</div>' +
       (!fini ? '<div class="card"><h2>Fin de chantier et facturation</h2><div class="stack">' +
         '<button class="btn big" data-act="factInter" data-id="' + d.id + '">Demander une facture intermédiaire</button>' +
         '<button class="btn green big" data-act="termine" data-id="' + d.id + '">Chantier terminé</button></div>' +
@@ -1631,7 +1703,9 @@
         groupe(estAdmin() && email !== moi() ? 'Ses autres chantiers' : 'Mes autres chantiers', groupeMiens, sel, mots) +
         groupe('Autres chantiers', groupeAutres, sel, mots);
       return '<option value="">' + (mots && mots.length ? (corps ? 'Choisir parmi les chantiers trouvés…' : 'Aucun chantier trouvé') : 'Choisir un chantier…') + '</option>' + corps +
-        '<option value="__autre"' + (sel === '__autre' ? ' selected' : '') + '>Autre lieu (dépôt, fournisseur…)</option>';
+        '<option value="__atelier"' + (sel === '__atelier' ? ' selected' : '') + '>Atelier (je travaille pour un chantier)</option>' +
+        '<option value="__depot"' + (sel === '__depot' ? ' selected' : '') + '>Dépôt (pas de trajet)</option>' +
+        '<option value="__autre"' + (sel === '__autre' ? ' selected' : '') + '>Autre lieu (fournisseur…)</option>';
     };
     S.optionsJournee = optionsChantier;
     // Pour la recherche à suggestions : chantiers dans l'ordre des groupes, puis « Autre lieu »
@@ -1640,13 +1714,18 @@
       groupeAgenda.map(enItem('Dans l\'agenda le ' + fr(date))),
       groupeMiens.map(enItem(estAdmin() && email !== moi() ? 'Ses autres chantiers' : 'Mes autres chantiers')),
       groupeAutres.map(enItem('Autres chantiers')),
-      [{ id: '__autre', titre: 'Autre lieu (dépôt, fournisseur…)', sous: 'Taper l\'adresse ensuite', texte: '', toujours: true }]);
-    const nomDe = (id) => { const d = id && id !== '__autre' && parId(id); return d ? nomChantier(d) : id === '__autre' ? 'Autre lieu (dépôt, fournisseur…)' : ''; };
+      [{ id: '__atelier', titre: 'Atelier', sous: 'Je travaille à l\'atelier pour un chantier', texte: '', toujours: true },
+        { id: '__depot', titre: 'Dépôt', sous: 'Pas de trajet ni de zone', texte: '', toujours: true },
+        { id: '__autre', titre: 'Autre lieu (fournisseur…)', sous: 'Taper l\'adresse ensuite', texte: '', toujours: true }]);
+    const nomDe = (id) => { const d = id && id.indexOf('__') !== 0 && parId(id); return d ? nomChantier(d) : id === '__autre' ? 'Autre lieu (fournisseur…)' : id === '__atelier' ? 'Atelier' : id === '__depot' ? 'Dépôt' : ''; };
+    const valeurLieu = (l) => l.type === 'atelier' ? '__atelier' : l.type === 'depot' ? '__depot' : (l.dossierId || (l.libelle ? '__autre' : ''));
     const ligneLieu = (l) => '<div class="lieu-ligne" data-lieu' + (l.lat && !l.dossierId ? ' data-lat="' + esc(l.lat) + '" data-lng="' + esc(l.lng) + '"' : '') + '>' +
       '<div><div class="loupe loupe-petite"><svg class="loupe-ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
-      '<input type="search" name="lieu_q" placeholder="Taper le client, la commune… ou toucher pour la liste" aria-label="Chantier" autocomplete="off" value="' + esc(nomDe(l.dossierId || (l.libelle ? '__autre' : ''))) + '"></div>' +
-      '<select name="lieu_chantier" aria-label="Chantier" hidden>' + optionsChantier(l.dossierId || (l.libelle ? '__autre' : '')) + '</select>' +
-      '<input type="text" name="lieu_adresse" placeholder="Adresse ou commune du lieu" value="' + esc(!l.dossierId ? (l.libelle || '') : '') + '" style="margin-top:6px"' + (l.dossierId || !l.libelle ? ' hidden' : '') + '>' +
+      '<input type="search" name="lieu_q" placeholder="Taper le client, la commune… ou toucher pour la liste" aria-label="Chantier" autocomplete="off" value="' + esc(nomDe(valeurLieu(l))) + '"></div>' +
+      '<select name="lieu_chantier" aria-label="Chantier" hidden>' + optionsChantier(valeurLieu(l)) + '</select>' +
+      '<input type="text" name="lieu_adresse" placeholder="Adresse ou commune du lieu" value="' + esc(!l.dossierId && !l.type ? (l.libelle || '') : '') + '" style="margin-top:6px"' + (l.type || l.dossierId || !l.libelle ? ' hidden' : '') + '>' +
+      '<select name="lieu_pour" aria-label="Chantier pour lequel tu travailles" style="margin-top:6px"' + (l.type === 'atelier' ? '' : ' hidden') + '><option value="">Pour quel chantier travailles-tu ? *</option>' +
+      chantiers.map((x) => '<option value="' + x.id + '"' + (l.type === 'atelier' && l.dossierId === x.id ? ' selected' : '') + '>' + esc(nomChantier(x)) + '</option>').join('') + '</select>' +
       '<div class="lieu-temps"><select name="lieu_temps" aria-label="Temps passé">' +
       [['journee', 'Toute la journée'], ['matin', 'Le matin'], ['apres_midi', 'L\'après-midi'], ['heures', 'Nombre d\'heures…']]
         .map((o) => '<option value="' + o[0] + '"' + ((l.temps || 'journee') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>' +
@@ -1713,7 +1792,10 @@
       const l = ev.target.closest('[data-lieu]');
       const adr = l.querySelector('[name=lieu_adresse]');
       adr.hidden = ev.target.value !== '__autre';
+      const pour = l.querySelector('[name=lieu_pour]');
+      pour.hidden = ev.target.value !== '__atelier';
       if (!adr.hidden) adr.focus();
+      else if (!pour.hidden) pour.focus();
       delete l.dataset.lat; delete l.dataset.lng;
     };
     // Chaque ligne : on tape, les chantiers qui correspondent s'affichent dessous, un toucher choisit
@@ -1764,7 +1846,7 @@
       l.dataset.lat = pos.lat; l.dataset.lng = pos.lng;
       l.querySelector('[name=lieu_chantier]').value = '__autre';
       const lq = l.querySelector('[name=lieu_q]');
-      if (lq) lq.value = lq.dataset.choisi = 'Autre lieu (dépôt, fournisseur…)';
+      if (lq) lq.value = lq.dataset.choisi = 'Autre lieu (fournisseur…)';
       const adr = l.querySelector('[name=lieu_adresse]');
       adr.hidden = false; adr.value = 'Position du téléphone (' + new Date().toTimeString().slice(0, 5) + ')';
       toast('Position ajoutée');
@@ -1778,6 +1860,12 @@
           const adr = l.querySelector('[name=lieu_adresse]').value.trim();
           const t = { temps: l.querySelector('[name=lieu_temps]').value, heures: l.querySelector('[name=lieu_heures]').value };
           if (t.temps === 'heures' && !(Number(String(t.heures).replace(',', '.')) > 0)) throw new Error('Indique le nombre d\'heures passées.');
+          if (v === '__depot') return Object.assign({ type: 'depot' }, t);
+          if (v === '__atelier') {
+            const pour = l.querySelector('[name=lieu_pour]').value;
+            if (!pour) throw new Error('Atelier : choisis le chantier pour lequel tu travailles.');
+            return Object.assign({ type: 'atelier', dossierId: pour }, t);
+          }
           if (v && v !== '__autre') return Object.assign({ dossierId: v }, t);
           if (l.dataset.lat) return Object.assign({ libelle: adr || 'Position du téléphone', lat: l.dataset.lat, lng: l.dataset.lng }, t);
           if (adr) return Object.assign({ libelle: adr, adresse: adr }, t);
@@ -2212,7 +2300,7 @@
       '<div class="card"><h2>Mails, notifications et SMS</h2>' +
       '<div class="help">Dans l\'objet et le texte, ces mots entre accolades sont remplacés automatiquement : ' +
       ['client', 'numero_devis', 'date_rdv', 'numero_commande', 'date_validation', 'chantier', 'lieu', 'zone', 'fournisseur', 'date_livraison', 'quand', 'reception', 'receptionne_par', 'numero_bl',
-        'pv', 'reserves', 'avancement', 'pourcentage', 'commentaire', 'prochaine_relance', 'demande_par', 'liste_materiel', 'prenom', 'date', 'technicien', 'motif', 'periode',
+        'pv', 'reserves', 'avancement', 'pourcentage', 'commentaire', 'prochaine_relance', 'demande_par', 'liste_materiel', 'description_ts', 'estimation_ts', 'prenom', 'date', 'technicien', 'motif', 'periode',
         'decision', 'reponse', 'phrase_conges', 'changement', 'auteur', 'message', 'urgence', 'entreprise']
         .map((x) => '<code>{' + x + '}</code>').join(' ') + '. Un bouton vers l\'appli est ajouté en bas de chaque mail.</div>' +
       mails + '<button class="btn primary" data-act="saveMails" style="margin-top:6px">Enregistrer les mails</button></div>' +
@@ -3079,6 +3167,88 @@
         }
       });
     },
+    /** Travaux supplémentaires : description, estimation et photos ; un mail part à l'administrateur */
+    tsNouveau(id) {
+      const d = S.dossier && S.dossier.dossier.id === id ? S.dossier.dossier : parId(id);
+      fenetre({
+        titre: 'Travaux supplémentaires', sousTitre: esc(nomChantier(d)),
+        corps: champ('Que faut-il faire en plus ? *', '<textarea name="description" rows="4" placeholder="Décrivez ce que le client demande ou ce qui est nécessaire…"></textarea>', 'Pour dicter, touchez le micro du clavier.') +
+          champ('Estimation en € HT (facultatif)', '<input type="number" name="estimation" min="0" step="0.01" inputmode="decimal" placeholder="Ex. : 350">') +
+          '<div class="field"><span>Photos (facultatif)</span><div class="actions">' +
+          '<label class="btn small">📷 Prendre une photo<input type="file" name="tsCam" accept="image/*" capture="environment" hidden></label>' +
+          '<label class="btn small">🖼️ Galerie<input type="file" name="tsGal" accept="image/*" multiple hidden></label></div>' +
+          '<small data-ts-photos>Aucune photo choisie.</small></div>' +
+          '<p class="muted small">Un mail part tout de suite à l\'administrateur, qui acceptera ou refusera.</p>',
+        bouton: 'Envoyer la demande', classe: 'orange',
+        apres: (form) => {
+          const maj = () => {
+            const n = ['tsCam', 'tsGal'].reduce((t, k) => t + form.querySelector('[name=' + k + ']').files.length, 0);
+            form.querySelector('[data-ts-photos]').textContent = n ? n + ' photo' + (n > 1 ? 's' : '') + ' choisie' + (n > 1 ? 's' : '') + '.' : 'Aucune photo choisie.';
+          };
+          form.querySelectorAll('input[type=file]').forEach((i) => { i.onchange = maj; });
+        },
+        valider: async (v, form) => {
+          if (!v.description) throw new Error('Décrivez les travaux supplémentaires.');
+          const fichiers = [].concat(...['tsCam', 'tsGal'].map((k) => Array.from(form.querySelector('[name=' + k + ']').files || [])));
+          const r = await agir('tsCreer', { dossierId: id, description: v.description, estimation: v.estimation });
+          const tsId = r && r.resultat;
+          let echec = 0;
+          for (const f of fichiers) {
+            try { await televerser(f, 'ts', id, '', '', { tsId }); } catch (e) { echec++; }
+          }
+          toast(echec ? 'Demande envoyée, mais ' + echec + ' photo(s) non envoyée(s)' : 'Demande envoyée à l\'administrateur', !!echec);
+        }
+      });
+    },
+    tsDecision(id, decision) {
+      const ts = (S.data.travauxSupp || []).find((x) => x.id === id);
+      if (!ts) return;
+      const ok = decision === 'accepte';
+      fenetre({
+        titre: ok ? 'Accepter les travaux supplémentaires' : 'Refuser les travaux supplémentaires', sousTitre: esc(ts.demandePar || ''),
+        corps: '<p style="white-space:pre-line">' + esc(ts.description) + '</p>' + (ts.estimation ? '<p><strong>Estimation :</strong> ' + euros(Number(ts.estimation)) + ' HT</p>' : '') +
+          champ(ok ? 'Commentaire (facultatif)' : 'Motif du refus *', '<textarea name="motif" rows="2"></textarea>'),
+        bouton: ok ? 'Accepter' : 'Refuser', classe: ok ? 'green' : 'danger',
+        valider: async (v) => {
+          if (!ok && !v.motif) throw new Error('Indiquez le motif du refus.');
+          await agir('tsDecider', { id, decision, motif: v.motif }, ok ? 'Travaux acceptés' : 'Travaux refusés');
+        }
+      });
+    },
+    /** PV de réception fait sur place : le client signe sur l'écran, un PDF est rangé dans les documents */
+    pvSigne(id) {
+      const d = S.dossier && S.dossier.dossier.id === id ? S.dossier.dossier : parId(id);
+      let padClient = null, padTech = null;
+      fenetre({
+        titre: 'PV de réception avec le client', sousTitre: esc(nomChantier(d)),
+        corps: '<div class="choices" role="radiogroup" aria-label="PV de réception"><label><input type="radio" name="pvStatut" value="sans_reserves" checked><span>Sans réserve</span></label>' +
+          '<label><input type="radio" name="pvStatut" value="avec_reserves"><span>Avec réserves</span></label></div>' +
+          '<div data-pv="reserves" hidden>' + champ('Réserves du client *', '<textarea name="reserves" rows="3" placeholder="Une ligne par réserve…"></textarea>', 'Elles seront ajoutées au « reste à faire » du chantier.') + '</div>' +
+          champ('Nom de la personne qui signe *', input('clientNom', nomClient(d))) +
+          '<div class="field"><span>Signature du client *</span><canvas class="signature" data-sig="client" width="600" height="220" aria-label="Zone de signature du client"></canvas>' +
+          '<button type="button" class="link" data-sig-effacer="client">Effacer et recommencer</button></div>' +
+          '<div class="field"><span>Signature de l\'entreprise (facultatif)</span><canvas class="signature" data-sig="tech" width="600" height="220" aria-label="Zone de signature de l\'entreprise"></canvas>' +
+          '<button type="button" class="link" data-sig-effacer="tech">Effacer et recommencer</button></div>' +
+          '<p class="muted small">Passez le téléphone au client pour qu\'il signe avec le doigt. Un PDF est créé et rangé dans les documents du chantier.</p>',
+        bouton: 'Enregistrer le PV signé',
+        apres: (form) => {
+          const maj = () => { form.querySelector('[data-pv=reserves]').hidden = form.querySelector('input[name=pvStatut]:checked').value !== 'avec_reserves'; };
+          form.querySelectorAll('input[name=pvStatut]').forEach((r) => { r.onchange = maj; });
+          padClient = padSignature(form.querySelector('[data-sig=client]'));
+          padTech = padSignature(form.querySelector('[data-sig=tech]'));
+          form.querySelectorAll('[data-sig-effacer]').forEach((b) => { b.onclick = () => (b.dataset.sigEffacer === 'client' ? padClient : padTech).effacer(); });
+        },
+        valider: async (v) => {
+          if (v.pvStatut === 'avec_reserves' && !v.reserves) throw new Error('Écrivez les réserves du client.');
+          if (!v.clientNom) throw new Error('Indiquez le nom de la personne qui signe.');
+          if (padClient.vide()) throw new Error('Le client doit signer dans le cadre.');
+          toast('Création du PV…');
+          await agir('pvSigne', { id, pvStatut: v.pvStatut, reserves: v.reserves || '', clientNom: v.clientNom,
+            signatureClient: padClient.png(), signatureTech: padTech.vide() ? '' : padTech.png() }, 'PV signé et enregistré');
+          if (S.dossier && S.dossier.dossier.id === id) await chargerDossier(id);
+        }
+      });
+    },
     /** Plusieurs commandes d'affilée dans une même fenêtre */
     commandes(idDepart) {
       const choix = S.data.dossiers.filter((d) => ['commande', 'materiel', 'planifie', 'en_cours'].indexOf(d.etape) >= 0)
@@ -3543,7 +3713,7 @@
     });
   }
   /** Envoie un fichier (PDF ou photo) au programme Google */
-  async function televerser(file, type, dossierId, commandeId, nomChoisi) {
+  async function televerser(file, type, dossierId, commandeId, nomChoisi, extra) {
     if (file.size > 20 * 1024 * 1024) throw new Error('Fichier trop lourd (20 Mo maximum).');
     let b64, mime = file.type, nom = file.name;
     const ext = (file.name.match(/\.[a-z0-9]{2,5}$/i) || [''])[0];
@@ -3560,8 +3730,8 @@
       nomFichier = nomChoisi + (mime === 'image/jpeg' && file.type !== 'image/jpeg' ? '.jpg' : ext);
     }
     toast('Envoi en cours…');
-    await agir('envoyerFichier', { dossierId, commandeId: commandeId || '', type, base64: b64, mime, nom, nomFichier },
-      { reception: 'Photo de réception enregistrée', pv: 'Document du PV enregistré', reserve: 'Photo de réserve enregistrée', chat: 'Envoyé dans la discussion' }[type] || 'Document enregistré');
+    await agir('envoyerFichier', Object.assign({ dossierId, commandeId: commandeId || '', type, base64: b64, mime, nom, nomFichier }, extra || {}),
+      { reception: 'Photo de réception enregistrée', pv: 'Document du PV enregistré', ts: 'Photo ajoutée', reserve: 'Photo de réserve enregistrée', chat: 'Envoyé dans la discussion' }[type] || 'Document enregistré');
   }
 
   async function envoyerFichier(inp) {
@@ -3600,6 +3770,33 @@
     reponse: (el) => FORMS.reponse(el.dataset.id),
     commande: (el) => FORMS.commande(el.dataset.id, el.dataset.cmd),
     commandesMulti: (el) => FORMS.commandes(el.dataset.id),
+    tsNouveau: (el) => FORMS.tsNouveau(el.dataset.id),
+    tsDecider: (el) => FORMS.tsDecision(el.dataset.id, el.dataset.decision),
+    pvSigne: (el) => FORMS.pvSigne(el.dataset.id),
+    rafAjout: (el) => essayer(async () => {
+      const t = $('#raf-txt');
+      if (!t || !t.value.trim()) throw new Error('Écrivez ce qui reste à faire.');
+      await agir('rafAjouter', { dossierId: el.dataset.id, libelle: t.value });
+      majRAF(el.dataset.id);
+    }),
+    rafSuppr: (el) => essayer(async () => {
+      const dos = el.closest('.raf').dataset.dos;
+      await agir('rafSupprimer', { id: el.dataset.id });
+      majRAF(dos);
+    }),
+    rafValider: (el) => essayer(async () => {
+      await agir('rafValider', { dossierId: el.dataset.id }, 'Fin de chantier validée');
+      majRAF(el.dataset.id);
+    }),
+    pctHeures: (el) => essayer(async () => {
+      const r = $('#pct');
+      if (!r) return;
+      r.value = el.dataset.pct;
+      $('#pct-val').textContent = r.value + ' %';
+      await agir('avancement', { id: S.dossier.dossier.id, pct: Number(r.value) }, 'Avancement : ' + r.value + ' %');
+      S.dossier.dossier.avancement = r.value;
+      el.closest('.note-orange').remove();
+    }),
     demandeMateriel: (el) => FORMS.demandeMateriel(el.dataset.id),
     adresse: (el) => FORMS.adresse(el.dataset.id),
     position: (el) => essayer(async () => {
@@ -4189,6 +4386,14 @@
           for (let i = 0; i < fichiers.length; i++) await televerser(fichiers[i], 'sav', sav.dossierId || '', '', null, { savId: sid });
           await afficher();
         } finally { t.value = ''; }
+      });
+    }
+    if (t.matches('input[data-rafcoche]')) {
+      const cible = t.checked;
+      const dos = t.closest('.raf').dataset.dos;
+      essayer(async () => {
+        try { await agir('rafCocher', { id: t.dataset.id, fait: cible ? 'oui' : 'non' }); } catch (e) { t.checked = !cible; throw e; }
+        majRAF(dos);
       });
     }
   });

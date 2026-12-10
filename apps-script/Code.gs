@@ -45,8 +45,15 @@ const SCHEMA = {
     'kraaft',
     // Nature du rendez-vous de l'agenda : '' (devis), 'facture' (rappel de facture), 'sav' (intervention SAV)
     // (toujours ajouter les nouvelles colonnes à la fin : les en-têtes sont réécrits à chaque mise à jour)
-    'nature'],
+    'nature',
+    // Reste à faire validé par l'administrateur ; nom du client qui a signé le PV dans l'appli
+    'rafValide', 'rafValideLe', 'rafValidePar', 'pvClient'],
   // statut : demandee (liste envoyée par un technicien) → commandee (fournisseur et livraison saisis)
+  // Travaux supplémentaires demandés depuis le chantier (statut : demande → accepte | refuse) ; photos : liste JSON d'identifiants Drive
+  TravauxSupp: ['id', 'dossierId', 'description', 'estimation', 'statut', 'demandePar', 'demandeEmail', 'dateDemande',
+    'decisionPar', 'dateDecision', 'motif', 'photos', 'creeLe', 'demo'],
+  // Reste à faire en fin de chantier (source : saisie | pv) ; fait = oui quand c'est coché
+  ResteAFaire: ['id', 'dossierId', 'libelle', 'source', 'fait', 'faitPar', 'faitLe', 'creePar', 'creeLe', 'demo'],
   Commandes: ['id', 'dossierId', 'statut', 'demande', 'demandePar', 'dateDemande', 'fournisseur', 'dateCommande',
     'dateLivraison', 'commentaire', 'demo', 'creeLe', 'receptionStatut', 'dateReception', 'receptionPar', 'numBL',
     'receptionCommentaire', 'receptionPhoto'],
@@ -167,6 +174,9 @@ const MAILS_DEFAUT = [
   ['materiel_demande', 'Matériel demandé par un technicien', 'oui', '', '0', '1', JOURS_OUVRES, '8',
     'Matériel demandé : {chantier}',
     'Bonjour,\n\n{demande_par} a besoin de matériel pour le chantier {chantier} :\n\n{liste_materiel}\n\nIndiquez la commande dans l\'appli dès qu\'elle est passée.', 'non', 'non'],
+  ['ts_demande', 'Travaux supplémentaires demandés', 'oui', '', '0', '0', '', '',
+    'Travaux supplémentaires : {chantier}',
+    'Bonjour,\n\n{demande_par} signale des travaux supplémentaires sur le chantier {chantier} :\n\n{description_ts}\n\nEstimation : {estimation_ts}\n\nAcceptez ou refusez la demande dans l\'appli (fiche du chantier, « Travaux supplémentaires »).', 'non', 'non'],
   ['livraison', 'Livraison à venir', 'oui', '', '1', '0', '1,2,3,4,5,6,7', '7',
     'Livraison {quand} : {chantier}',
     'Bonjour,\n\nLe matériel de {fournisseur} pour le chantier {chantier} doit arriver {quand} ({date_livraison}).'],
@@ -221,7 +231,7 @@ const MAILS_DEFAUT = [
 const MODULES = {
   materiel: { nom: 'Commande de matériel', mails: ['commande_materiel', 'materiel_demande', 'livraison', 'reception', 'reception_nc'],
     actions: ['ajouterCommande', 'ajouterCommandes', 'modifierCommande', 'demanderMateriel', 'receptionCommande', 'annulerReception'] },
-  pv: { nom: 'PV de réception', mails: ['pv_reserves'], actions: ['enregistrerPV'] },
+  pv: { nom: 'PV de réception', mails: ['pv_reserves'], actions: ['enregistrerPV', 'pvSigne'] },
   discussion: { nom: 'Discussion des chantiers', mails: ['nouveau_message'], actions: ['commentaire'] },
   documents: { nom: 'Documents des chantiers', mails: [], actions: [] },
   presences: { nom: 'Présences et trajets', mails: ['presence'], actions: ['enregistrerPointage', 'trajetsPdf'] },
@@ -248,7 +258,7 @@ function etapesAffichees_(reg) {
 }
 
 /** Mails envoyés sur le moment (pas d'heure ni de jours d'envoi) */
-const MAILS_IMMEDIATS = ['sav_nouveau', 'nouvelle_commande', 'reception_nc', 'pv_reserves', 'conge_demande', 'conge_reponse', 'agenda_modifie', 'nouveau_message'];
+const MAILS_IMMEDIATS = ['ts_demande', 'sav_nouveau', 'nouvelle_commande', 'reception_nc', 'pv_reserves', 'conge_demande', 'conge_reponse', 'agenda_modifie', 'nouveau_message'];
 
 /* ==================================================================
  * 2. INSTALLATION (à lancer une fois depuis l'éditeur)
@@ -593,7 +603,7 @@ function deroger_(d) {
  *  - technicien : voir les chantiers (sans en créer), noter l'avancement, discuter, déposer des documents et photos,
  *    demander du matériel, réceptionner, PV, fin de chantier, et gérer SES présences, trajets et demandes de congé.
  */
-const ACTIONS_TECHNICIEN = ['savCreer', 'savModifier', 'savLigne', 'savLigneSupprimer', 'avancement', 'commentaire', 'envoyerFichier', 'receptionCommande', 'enregistrerPV',
+const ACTIONS_TECHNICIEN = ['tsCreer', 'rafAjouter', 'rafCocher', 'rafSupprimer', 'pvSigne', 'savCreer', 'savModifier', 'savLigne', 'savLigneSupprimer', 'avancement', 'commentaire', 'envoyerFichier', 'receptionCommande', 'enregistrerPV',
   'chantierTermine', 'demandeFactureInter', 'demanderMateriel', 'localiserChantier', 'enregistrerPointage',
   'demanderConge', 'annulerConge', 'modifierCommentaire', 'supprimerCommentaire',
   'enregistrerAppareil', 'supprimerAppareil', 'pushTest'];
@@ -627,6 +637,13 @@ function router_(action, d, user) {
     reponseClient: function () { return reponseClient_(d, user); },
     ajouterCommande: function () { return ajouterCommande_(d, user); },
     ajouterCommandes: function () { return ajouterCommandes_(d, user); },
+    tsCreer: function () { return tsCreer_(d, user); },
+    tsDecider: function () { return tsDecider_(d, user); },
+    rafAjouter: function () { return rafAjouter_(d, user); },
+    rafCocher: function () { return rafCocher_(d, user); },
+    rafSupprimer: function () { return rafSupprimer_(d, user); },
+    rafValider: function () { return rafValider_(d, user); },
+    pvSigne: function () { return pvSigne_(d, user); },
     modifierCommande: function () { return modifierCommande_(d, user); },
     demanderMateriel: function () { return demanderMateriel_(d, user); },
     envoyerFichier: function () { return envoyerFichier_(d, user); },
@@ -818,6 +835,8 @@ function boot_(user) {
     savLignes: all_('SavLignes').map(function (l) { if (!admin) l.montant = ''; return l; }),
     savDocs: all_('Documents').filter(function (x) { return x.type === 'sav'; }),
     commandes: all_('Commandes').filter(function (c) { return ids[c.dossierId]; }),
+    travauxSupp: all_('TravauxSupp').filter(function (x) { return ids[x.dossierId]; }),
+    resteAFaire: all_('ResteAFaire').filter(function (x) { return ids[x.dossierId]; }),
     factures: admin ? all_('Factures') : [],
     documents: all_('Documents').filter(function (x) { return ids[x.dossierId] && docVisible_(x, user); }),
     interventions: all_('Interventions').filter(function (x) { return ids[x.dossierId]; }),
@@ -1038,7 +1057,15 @@ function envoyerFichier_(d, user) {
   // les autres (devis, factures…) restent réservés aux administrateurs.
   const partage = !estDoc || docsPartages_().indexOf(d.type) >= 0;
   if (partage) partagerParLien_(file);
-  if (estDoc) {
+  if (d.type === 'ts') {
+    const ts = trouver_('TravauxSupp', 'id', d.tsId);
+    if (!ts || ts.dossierId !== dos.id) throw erreur_('Demande introuvable.');
+    let ph = [];
+    try { ph = JSON.parse(ts.photos || '[]'); } catch (e) { ph = []; }
+    ph.push(file.getId());
+    update_('TravauxSupp', 'id', ts.id, { photos: JSON.stringify(ph) });
+    log_(dos.id, user, 'Photo ajoutée aux travaux supplémentaires', d.nom || '');
+  } else if (estDoc) {
     insert_('Documents', {
       id: nouvelId_('P'), dossierId: dos.id, type: d.type, fichier: file.getId(), nom: d.nom || file.getName(),
       mime: d.mime || '', date: horodatage_(new Date()), auteur: user.nom || user.email, demo: dos.demo
@@ -1964,10 +1991,174 @@ function enregistrerPV_(d, user) {
   const reserves = String(d.reserves || '').trim();
   majDossier_(dos.id, { pvStatut: statut, pvReserves: statut === 'avec_reserves' ? reserves : '', pvDate: jour_(new Date()) });
   log_(dos.id, user, 'PV de réception ' + LIB_PV[statut], reserves);
+  if (statut === 'avec_reserves' && reserves) rafDepuisReserves_(dos, reserves, user);
   if (statut === 'avec_reserves') {
     const vars = varsDossier_(trouver_('Dossiers', 'id', dos.id));
     envoyerMaintenant_('pv_reserves', vars, dos.id);
   }
+}
+
+/* ==================================================================
+ * TRAVAUX SUPPLÉMENTAIRES, RESTE À FAIRE, PV SIGNÉ SUR PLACE
+ * ================================================================== */
+
+/** Un technicien (ou l'administrateur) signale des travaux supplémentaires : un mail part à l'administrateur */
+function tsCreer_(d, user) {
+  const dos = dossierOuErreur_(d.dossierId);
+  if (!estAdmin_(user) && !estChantier_(dos)) throw erreur_('Ce dossier n\'est pas encore un chantier.');
+  const description = String(d.description || '').trim();
+  if (!description) throw erreur_('Décrivez les travaux supplémentaires.');
+  let estimation = '';
+  if (d.estimation !== undefined && String(d.estimation).trim() !== '') {
+    const n = Number(String(d.estimation).replace(',', '.'));
+    if (isNaN(n) || n < 0) throw erreur_('Estimation invalide.');
+    estimation = String(Math.round(n * 100) / 100);
+  }
+  const id = nouvelId_('TS');
+  insert_('TravauxSupp', {
+    id: id, dossierId: dos.id, description: description, estimation: estimation, statut: 'demande',
+    demandePar: user.nom || user.email, demandeEmail: user.email, dateDemande: jour_(new Date()),
+    decisionPar: '', dateDecision: '', motif: '', photos: '[]', creeLe: horodatage_(new Date()), demo: dos.demo
+  });
+  log_(dos.id, user, 'Travaux supplémentaires demandés', description.slice(0, 120));
+  const vars = varsDossier_(dos);
+  vars.demande_par = user.nom || user.email;
+  vars.description_ts = description;
+  vars.estimation_ts = estimation ? estimation.replace('.', ',') + ' € HT' : 'non estimée';
+  envoyerMaintenant_('ts_demande', vars, dos.id, 'ts_demande|' + id);
+  return id;
+}
+
+/** L'administrateur accepte ou refuse (d.id, d.decision = accepte | refuse, d.motif) ; un message part dans la discussion du chantier */
+function tsDecider_(d, user) {
+  if (!estAdmin_(user)) throw erreur_('Seul un administrateur décide des travaux supplémentaires.');
+  const ts = trouver_('TravauxSupp', 'id', d.id);
+  if (!ts) throw erreur_('Demande introuvable.');
+  if (['accepte', 'refuse'].indexOf(d.decision) < 0) throw erreur_('Décision inconnue.');
+  const motif = String(d.motif || '').trim();
+  if (d.decision === 'refuse' && !motif) throw erreur_('Indiquez le motif du refus.');
+  update_('TravauxSupp', 'id', ts.id, { statut: d.decision, decisionPar: user.nom || user.email, dateDecision: jour_(new Date()), motif: motif });
+  const dos = dossierOuErreur_(ts.dossierId);
+  log_(dos.id, user, d.decision === 'accepte' ? 'Travaux supplémentaires acceptés' : 'Travaux supplémentaires refusés', ts.description.slice(0, 100) + (motif ? ' · ' + motif : ''));
+  const texte = (d.decision === 'accepte' ? '✅ Travaux supplémentaires acceptés : ' : '❌ Travaux supplémentaires refusés : ') + ts.description.slice(0, 160) + (motif ? '\nMotif : ' + motif : '');
+  insert_('Commentaires', {
+    id: nouvelId_('M'), dossierId: dos.id, date: horodatageSec_(new Date()), auteur: user.nom || user.email,
+    auteurEmail: user.email, texte: texte, photo: '', fichier: '', nomFichier: '', mime: '', demo: dos.demo
+  });
+  try { notifierMessage_(dos, user, texte); } catch (e) { Logger.log('Notification : ' + e); }
+}
+
+/** Ajoute un ou plusieurs éléments au « reste à faire » (une ligne = un élément) */
+function rafAjouter_(d, user) {
+  const dos = dossierOuErreur_(d.dossierId);
+  if (!estAdmin_(user) && !estChantier_(dos)) throw erreur_('Ce dossier n\'est pas encore un chantier.');
+  const lignes = String(d.libelle || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+  if (!lignes.length) throw erreur_('Écrivez ce qui reste à faire.');
+  lignes.forEach(function (l) {
+    insert_('ResteAFaire', { id: nouvelId_('R'), dossierId: dos.id, libelle: l.slice(0, 300), source: 'saisie', fait: '', faitPar: '', faitLe: '',
+      creePar: user.nom || user.email, creeLe: horodatage_(new Date()), demo: dos.demo });
+  });
+  if (dos.rafValide === 'oui') majDossier_(dos.id, { rafValide: '', rafValideLe: '', rafValidePar: '' });
+  log_(dos.id, user, 'Reste à faire ajouté', lignes.join(' · ').slice(0, 150));
+}
+
+/** Les réserves du PV deviennent des éléments du reste à faire */
+function rafDepuisReserves_(dos, reserves, user) {
+  const existants = all_('ResteAFaire').filter(function (x) { return x.dossierId === dos.id; }).map(function (x) { return x.libelle; });
+  let ajoute = false;
+  String(reserves).split('\n').map(function (x) { return x.replace(/^[-•*\s]+/, '').trim(); }).filter(Boolean).forEach(function (l) {
+    if (existants.indexOf(l.slice(0, 300)) >= 0) return;
+    insert_('ResteAFaire', { id: nouvelId_('R'), dossierId: dos.id, libelle: l.slice(0, 300), source: 'pv', fait: '', faitPar: '', faitLe: '',
+      creePar: user.nom || user.email, creeLe: horodatage_(new Date()), demo: dos.demo });
+    ajoute = true;
+  });
+  if (ajoute && dos.rafValide === 'oui') majDossier_(dos.id, { rafValide: '', rafValideLe: '', rafValidePar: '' });
+}
+
+/** Coche ou décoche un élément du reste à faire (d.id, d.fait = oui | non) */
+function rafCocher_(d, user) {
+  const r = trouver_('ResteAFaire', 'id', d.id);
+  if (!r) throw erreur_('Élément introuvable.');
+  const dos = dossierOuErreur_(r.dossierId);
+  if (!estAdmin_(user) && !estChantier_(dos)) throw erreur_('Ce dossier n\'est pas encore un chantier.');
+  const fait = d.fait === 'oui';
+  update_('ResteAFaire', 'id', r.id, { fait: fait ? 'oui' : '', faitPar: fait ? (user.nom || user.email) : '', faitLe: fait ? jour_(new Date()) : '' });
+  if (!fait && dos.rafValide === 'oui') majDossier_(dos.id, { rafValide: '', rafValideLe: '', rafValidePar: '' });
+  log_(dos.id, user, fait ? 'Reste à faire : fait' : 'Reste à faire : à refaire', r.libelle.slice(0, 120));
+}
+
+function rafSupprimer_(d, user) {
+  const r = trouver_('ResteAFaire', 'id', d.id);
+  if (!r) throw erreur_('Élément introuvable.');
+  if (!estAdmin_(user) && r.creePar !== (user.nom || user.email)) throw erreur_('Vous ne pouvez retirer que ce que vous avez ajouté.');
+  delete_('ResteAFaire', 'id', r.id);
+  log_(r.dossierId, user, 'Reste à faire retiré', r.libelle.slice(0, 120));
+}
+
+/** L'administrateur valide la fin du chantier une fois tout le reste à faire coché */
+function rafValider_(d, user) {
+  if (!estAdmin_(user)) throw erreur_('Seul un administrateur valide la fin du chantier.');
+  const dos = dossierOuErreur_(d.dossierId);
+  const ouverts = all_('ResteAFaire').filter(function (x) { return x.dossierId === dos.id && x.fait !== 'oui'; });
+  if (ouverts.length) throw erreur_('Il reste ' + ouverts.length + ' élément' + (ouverts.length > 1 ? 's' : '') + ' à faire.');
+  majDossier_(dos.id, { rafValide: 'oui', rafValideLe: jour_(new Date()), rafValidePar: user.nom || user.email });
+  log_(dos.id, user, 'Reste à faire validé', 'Fin de chantier validée');
+}
+
+/**
+ * PV de réception fait sur place et signé par le client sur l'écran :
+ * d = { id, pvStatut, reserves, clientNom, signatureClient, signatureTech (images PNG en base64) }
+ * Le PDF est rangé dans les documents du chantier (type « pv »).
+ */
+function pvSigne_(d, user) {
+  const dos = dossierOuErreur_(d.id);
+  if (!estAdmin_(user) && !estChantier_(dos)) throw erreur_('Ce dossier n\'est pas encore un chantier.');
+  const statut = String(d.pvStatut || '');
+  if (['sans_reserves', 'avec_reserves'].indexOf(statut) < 0) throw erreur_('Indiquez si le PV est sans réserves ou avec réserves.');
+  const reserves = String(d.reserves || '').trim();
+  if (statut === 'avec_reserves' && !reserves) throw erreur_('Écrivez les réserves du client.');
+  const clientNom = String(d.clientNom || '').trim();
+  if (!clientNom) throw erreur_('Indiquez le nom de la personne qui signe.');
+  const png = function (x) { const m = /^data:image\/png;base64,([A-Za-z0-9+\/=]+)$/.exec(String(x || '')); return m ? m[1] : ''; };
+  const sigClient = png(d.signatureClient);
+  if (!sigClient) throw erreur_('La signature du client est nécessaire.');
+  const sigTech = png(d.signatureTech);
+  if (sigClient.length > 400000 || sigTech.length > 400000) throw erreur_('Signature trop lourde, recommencez.');
+  const reg = lireReglages_();
+  const e = function (t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+  const aujourdhui = jour_(new Date());
+  const html = '<html><head><meta charset="utf-8"><style>' +
+    'body{font-family:Arial,sans-serif;font-size:12px;color:#222;margin:0}h1{font-size:19px;margin:0 0 4px}h2{font-size:13px;margin:18px 0 6px;border-bottom:1px solid #999;padding-bottom:3px}' +
+    '.bandeau{border-bottom:3px solid #c05621;padding-bottom:8px;margin-bottom:14px}td{padding:4px 8px 4px 0;vertical-align:top}.sig{width:46%;display:inline-block;vertical-align:top;margin-right:3%}' +
+    '.sig img{height:90px;border:1px solid #bbb;width:100%}.cadre{border:1px solid #888;padding:8px;margin:6px 0}' +
+    '</style></head><body>' +
+    '<div class="bandeau"><h1>Procès-verbal de réception des travaux</h1><div>' + e(reg.entreprise || NOM_APPLI) + '</div></div>' +
+    '<table><tr><td><b>Chantier</b></td><td>' + e(dos.chantier || dos.client || '') + '</td></tr>' +
+    '<tr><td><b>Client (maître d\'ouvrage)</b></td><td>' + e(dos.client || '') + '</td></tr>' +
+    (dos.lieu ? '<tr><td><b>Adresse</b></td><td>' + e(dos.lieu) + '</td></tr>' : '') +
+    (dos.numCommande ? '<tr><td><b>N° de commande</b></td><td>' + e(dos.numCommande) + '</td></tr>' : '') +
+    (dos.numDevis ? '<tr><td><b>N° de devis</b></td><td>' + e(dos.numDevis) + '</td></tr>' : '') +
+    '<tr><td><b>Date de la réception</b></td><td>' + formatFr_(aujourdhui) + '</td></tr></table>' +
+    '<h2>Déclaration</h2>' +
+    '<p>Je soussigné(e) <b>' + e(clientNom) + '</b>, maître d\'ouvrage, déclare avoir examiné les travaux réalisés par ' + e(reg.entreprise || NOM_APPLI) + ' et les <b>' +
+    (statut === 'sans_reserves' ? 'réceptionner sans réserve' : 'réceptionner avec les réserves suivantes') + '</b>.</p>' +
+    (statut === 'avec_reserves' ? '<div class="cadre">' + e(reserves).replace(/\n/g, '<br>') + '</div><p>L\'entreprise s\'engage à lever ces réserves. Ce procès-verbal ne vaut pas quitus tant qu\'elles ne sont pas levées.</p>' : '') +
+    '<h2>Signatures</h2><div>' +
+    '<div class="sig"><div><b>Le maître d\'ouvrage</b> : ' + e(clientNom) + '</div><img src="data:image/png;base64,' + sigClient + '"></div>' +
+    '<div class="sig"><div><b>Pour l\'entreprise</b> : ' + e(user.nom || user.email) + '</div>' + (sigTech ? '<img src="data:image/png;base64,' + sigTech + '">' : '<div style="height:90px;border:1px solid #bbb"></div>') + '</div></div>' +
+    '<p style="margin-top:16px;color:#666;font-size:10px">Document établi et signé sur place avec l\'appli ' + e(reg.entreprise || NOM_APPLI) + ', le ' + formatFr_(aujourdhui) + '.</p>' +
+    '</body></html>';
+  const nom = 'PV de réception ' + (dos.chantier || dos.client || 'chantier') + ' ' + aujourdhui + '.pdf';
+  const pdf = Utilities.newBlob(html, 'text/html', 'pv.html').getAs('application/pdf').setName(nom);
+  const fichier = dossierDrive_(dos).createFile(pdf);
+  if (docsPartages_().indexOf('pv') >= 0) partagerParLien_(fichier);
+  insert_('Documents', {
+    id: nouvelId_('P'), dossierId: dos.id, type: 'pv', fichier: fichier.getId(), nom: nom, mime: 'application/pdf',
+    date: horodatage_(new Date()), auteur: user.nom || user.email, demo: dos.demo
+  });
+  majDossier_(dos.id, { pvClient: clientNom });
+  log_(dos.id, user, 'PV signé par le client sur place', clientNom);
+  enregistrerPV_({ id: dos.id, pvStatut: statut, reserves: reserves }, user);
 }
 
 /** Renomme un document (dans l'appli et dans Google Drive, en gardant l'extension du fichier) */
@@ -2171,7 +2362,7 @@ function fusionnerDossiers_(d, user) {
   autres.forEach(function (a) { idsKraaft_(a).forEach(function (k) { if (kraaft.indexOf(k) < 0) kraaft.push(k); }); });
   if (kraaft.join(',') !== String(principal.kraaft || '')) patch.kraaft = kraaft.join(',');
   // 2. Tout ce qui est rattaché passe dans le dossier principal
-  ['Commandes', 'Factures', 'Commentaires', 'Documents', 'Interventions', 'Historique'].forEach(function (name) {
+  ['Commandes', 'Factures', 'Commentaires', 'Documents', 'Interventions', 'Historique', 'TravauxSupp', 'ResteAFaire'].forEach(function (name) {
     rattacherLignes_(name, ids, principal.id);
   });
   // Présences : les chantiers cités dans les journées
@@ -3439,6 +3630,7 @@ function mailTest_(cle, user) {
     receptionne_par: 'Technicien Exemple', numero_bl: 'BL-0001', pv: 'avec réserves', lieu: 'Dax', zone: 'Zone 2 (10 à 20 km)',
     reserves: 'Prise de la cuisine à reprendre', demande_par: 'Technicien Exemple',
     liste_materiel: '2 disjoncteurs 16 A\n1 interrupteur différentiel 40 A 30 mA\n25 m de câble R2V 3G2,5',
+    description_ts: 'Ajout de deux prises dans la cuisine', estimation_ts: '350 € HT',
     prenom: (user.nom || '').split(' ')[0] || 'Paul', date: formatFr_(jour_(new Date())),
     technicien: 'Technicien Exemple', motif: 'Congés payés', periode: 'du 22/12 au 02/01', decision: 'acceptée',
     reponse: 'Bonnes fêtes !', phrase_conges: reg.phraseConges || '', changement: 'Le 12/11 a été déplacé au 14/11.',
@@ -3642,10 +3834,25 @@ function enregistrerPointage_(d, user) {
   let max = null;
   if (statut === 'present') {
     (d.lieux || []).forEach(function (l) {
-      const out = { dossierId: '', libelle: '', lat: '', lng: '', km: '', temps: '', heures: '' };
+      const out = { dossierId: '', libelle: '', lat: '', lng: '', km: '', temps: '', heures: '', type: '' };
       // Temps passé sur ce lieu : journée, matin, après-midi ou nombre d'heures
       out.temps = ['journee', 'matin', 'apres_midi', 'heures'].indexOf(l.temps) >= 0 ? l.temps : 'journee';
       out.heures = String(heuresLieu_(out.temps, l.heures));
+      if (l.type === 'depot') {
+        // Dépôt : pas de zone, pas de trajet
+        out.type = 'depot'; out.libelle = 'Dépôt';
+        lieux.push(out);
+        return;
+      }
+      if (l.type === 'atelier') {
+        // Atelier : on travaille pour un chantier (heures comptées sur lui), sans zone ni trajet
+        const pour = l.dossierId ? trouver_('Dossiers', 'id', l.dossierId) : null;
+        if (!pour) throw erreur_('Atelier : indiquez le chantier pour lequel vous travaillez.');
+        out.type = 'atelier'; out.dossierId = pour.id;
+        out.libelle = 'Atelier – ' + (pour.chantier || pour.client || pour.titreRdv || 'chantier');
+        lieux.push(out);
+        return;
+      }
       if (l.dossierId) {
         let dos = trouver_('Dossiers', 'id', l.dossierId);
         if (!dos) return;
@@ -4662,7 +4869,7 @@ function chargerDemo_() {
 }
 
 function supprimerDemo_() {
-  ['Dossiers', 'Commandes', 'Factures', 'Commentaires', 'Documents', 'Interventions', 'Pointages', 'Conges'].forEach(function (name) {
+  ['Dossiers', 'Commandes', 'Factures', 'Commentaires', 'Documents', 'Interventions', 'Pointages', 'Conges', 'TravauxSupp', 'ResteAFaire'].forEach(function (name) {
     const sh = sheet_(name);
     const vals = sh.getDataRange().getDisplayValues();
     const col = SCHEMA[name].indexOf('demo');
