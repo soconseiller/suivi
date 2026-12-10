@@ -25,13 +25,7 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
-<<<<<<< HEAD
 const VERSION_PROGRAMME = '2026-12-01 n°25';
-||||||| parent of e61ebe1 (Assistant : saisie et test de la clé Claude directement dans l'appli)
-const VERSION_PROGRAMME = '2026-12-04 n°14';
-=======
-const VERSION_PROGRAMME = '2026-12-04 n°15';
->>>>>>> e61ebe1 (Assistant : saisie et test de la clé Claude directement dans l'appli)
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -440,7 +434,10 @@ function doPost(e) {
   try {
     const req = JSON.parse(e.postData.contents);
     miseAJourStructure_();
-    if (String(req.action || '').indexOf('savClient') === 0) {
+    if (req.action === 'mcpAppel') {
+      // Connecteur Claude.ai : jeton secret d'un administrateur (voir mcpAppel_)
+      out = { ok: true, data: mcpAppel_(req) };
+    } else if (String(req.action || '').indexOf('savClient') === 0) {
       // Formulaire ouvert au client (sans connexion) : seulement ces deux actions, avec leurs propres contrôles
       out = { ok: true, data: savPublic_(req.action, req.data || {}) };
     } else {
@@ -609,7 +606,8 @@ function router_(action, d, user) {
     trajetsPdf: function () { return trajetsPdf_(d, user); },
     chercherAgenda: function () { adminSeul_(user); return chercherAgenda_(d); },
     savLien: function () { adminSeul_(user); return { url: savLienClient_(d.dossierId || '') }; },
-    assistant: function () { return assistant_(d, user); }
+    assistant: function () { return assistant_(d, user); },
+    mcpListe: function () { return mcpListe_(user); }
   };
   const coupe = moduleCoupe_('actions', action);
   if (coupe) throw erreur_('La partie « ' + MODULES[coupe].nom + ' » est désactivée dans les réglages.');
@@ -622,6 +620,8 @@ function router_(action, d, user) {
     modifierDossier: function () { return modifierDossier_(d, user); },
     assistantAppliquer: function () { return assistantAppliquer_(d, user); },
     assistantCle: function () { return assistantCle_(d, user); },
+    mcpCreer: function () { return mcpCreer_(d, user); },
+    mcpRetirer: function () { return mcpRetirer_(d, user); },
     ignorer: function () { return changerEtape_(d.id, 'ignore', user, 'Rendez-vous ignoré'); },
     devisFait: function () { return devisFait_(d, user); },
     reponseClient: function () { return reponseClient_(d, user); },
@@ -1633,6 +1633,83 @@ function assistantCle_(d, user) {
   props.setProperty('CLAUDE_CLE', cle);
   log_('', user, 'Assistant', 'Clé enregistrée');
   return { ok: true };
+}
+
+/* ==================================================================
+ * CONNECTEUR CLAUDE.AI : un lien secret par administrateur
+ * Le lien (…/api/mcp?k=JETON) se colle dans Claude.ai › Connecteurs. Le jeton n'est jamais
+ * gardé en clair : seule son empreinte l'est. Chaque appel revérifie que la personne est
+ * toujours administratrice active. Un lien se retire d'un clic.
+ * ================================================================== */
+
+const MCP_LIMITE_JOUR = 600;
+
+function mcpHash_(jeton) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(jeton))
+    .map(function (b) { return ((b < 0 ? b + 256 : b) + 256).toString(16).slice(1); }).join('');
+}
+
+function mcpLire_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('MCP_LIENS') || '[]'); } catch (e) { return []; }
+}
+
+function mcpEcrire_(liste) {
+  PropertiesService.getScriptProperties().setProperty('MCP_LIENS', JSON.stringify(liste));
+}
+
+function mcpCreer_(d, user) {
+  adminSeul_(user);
+  const liens = mcpLire_().filter(function (l) { return l.email === user.email; });
+  if (liens.length >= 5) throw erreur_('Vous avez déjà 5 liens : retirez-en un avant d\'en créer un autre.');
+  const jeton = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  const tous = mcpLire_();
+  tous.push({ h: mcpHash_(jeton), email: user.email, nom: String(d.nom || 'Claude.ai').slice(0, 40), cree: horodatage_(new Date()) });
+  mcpEcrire_(tous);
+  log_('', user, 'Connecteur Claude', 'Lien créé');
+  return { url: CONFIG.APP_URL + '/api/mcp?k=' + jeton };
+}
+
+function mcpListe_(user) {
+  adminSeul_(user);
+  return mcpLire_().map(function (l) { return { id: l.h.slice(0, 12), nom: l.nom, email: l.email, cree: l.cree }; });
+}
+
+function mcpRetirer_(d, user) {
+  adminSeul_(user);
+  const avant = mcpLire_();
+  const apres = avant.filter(function (l) { return l.h.slice(0, 12) !== String(d.id || ''); });
+  if (apres.length === avant.length) throw erreur_('Lien introuvable.');
+  mcpEcrire_(apres);
+  log_('', user, 'Connecteur Claude', 'Lien retiré');
+  return { ok: true };
+}
+
+/** Appel venu du serveur de branchement : { mcpToken, outil, args } */
+function mcpAppel_(req) {
+  const jeton = String(req.mcpToken || '');
+  if (jeton.length < 32) throw erreur_('Lien non valide.', 'ACCES_REFUSE');
+  const h = mcpHash_(jeton);
+  const lien = mcpLire_().filter(function (l) { return l.h === h; })[0];
+  if (!lien) throw erreur_('Ce lien a été retiré ou n\'existe pas.', 'ACCES_REFUSE');
+  const user = all_('Utilisateurs').filter(function (u) { return u.email === lien.email && u.actif !== 'non' && u.role === 'admin'; })[0];
+  if (!user) throw erreur_('Ce compte n\'est plus administrateur.', 'ACCES_REFUSE');
+
+  const props = PropertiesService.getScriptProperties(), auj = jour_(new Date());
+  const cpt = String(props.getProperty('MCP_JOUR') || '').split('|');
+  const n = cpt[0] === auj ? Number(cpt[1]) || 0 : 0;
+  if (n >= MCP_LIMITE_JOUR) throw erreur_('Limite quotidienne atteinte (' + MCP_LIMITE_JOUR + ' appels). Elle repart demain.');
+  props.setProperty('MCP_JOUR', auj + '|' + (n + 1));
+
+  const outil = String(req.outil || ''), a = req.args || {};
+  const lectures = ['situation', 'chercher_dossiers', 'lire_dossier', 'lister_sav'];
+  if (lectures.indexOf(outil) >= 0) return assistantExecuter_(outil, a);
+  const ecritures = { noter_avancement: 'proposer_avancement', changer_etape: 'proposer_etape', ajouter_note: 'proposer_note', creer_sav: 'proposer_sav' };
+  if (!ecritures[outil]) throw erreur_('Outil inconnu.');
+  const p = assistantProposition_(ecritures[outil], a);
+  if (p.erreur) return { erreur: p.erreur };
+  assistantAppliquer_(p, user);
+  log_(p.args.dossierId || '', user, 'Connecteur Claude', outil);
+  return { ok: true, fait: p.resume };
 }
 
 /** Exécute une proposition validée d'un clic (mêmes fonctions que le reste de l'appli) */

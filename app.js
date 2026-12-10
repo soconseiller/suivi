@@ -79,13 +79,7 @@
   };
   const prenom = (email) => String(nomUser(email) || '').split(' ')[0];
   // À changer en même temps que VERSION_PROGRAMME dans Code.gs
-<<<<<<< HEAD
   const VERSION_ECRANS = '2026-12-01 n°25';
-||||||| parent of e61ebe1 (Assistant : saisie et test de la clé Claude directement dans l'appli)
-  const VERSION_ECRANS = '2026-12-04 n°14';
-=======
-  const VERSION_ECRANS = '2026-12-04 n°15';
->>>>>>> e61ebe1 (Assistant : saisie et test de la clé Claude directement dans l'appli)
   const moi = () => S.data.user.email;
   /** Commande réellement passée (pas une simple demande de matériel d'un technicien) */
   const passee = (c) => c.statut !== 'demandee';
@@ -2553,7 +2547,7 @@
         '<li>Créez un compte sur <strong>console.anthropic.com</strong>, ajoutez quelques euros de crédit (5 € suffisent pour longtemps), puis créez une « clé API ».</li>' +
         '<li>Copiez cette clé (elle commence par « sk-ant- »), puis collez-la ci-dessous. Elle est vérifiée tout de suite.</li></ol>' +
         '<div class="actions" style="margin:10px 0"><button class="btn primary" data-act="assistantCle">Coller ma clé</button></div>' +
-        '<p class="muted small">Ce que vous écrivez à l\'assistant, ainsi que les informations des dossiers qu\'il consulte (clients, adresses, avancement), sont envoyés à Anthropic (Claude) pour obtenir la réponse. La clé est gardée côté serveur : elle n\'est jamais affichée ni renvoyée dans les écrans.</p></div>';
+        '<p class="muted small">Ce que vous écrivez à l\'assistant, ainsi que les informations des dossiers qu\'il consulte (clients, adresses, avancement), sont envoyés à Anthropic (Claude) pour obtenir la réponse. La clé est gardée côté serveur : elle n\'est jamais affichée ni renvoyée dans les écrans.</p></div>' + blocConnecteur();
     }
     return '<div class="page-head"><div><h1>Assistant</h1><p>Il lit vos dossiers, rédige, et propose : rien ne change sans votre clic.</p></div>' +
       '<div class="actions"><label class="check"><input type="checkbox" id="chat-voix"' + (st.voix ? ' checked' : '') + '> Lire les réponses à voix haute</label>' +
@@ -2562,7 +2556,27 @@
       '<div class="card chat"><div id="chat-fil" class="chat-fil">' + fenetreChat() + '</div>' +
       '<div class="chat-saisie"><textarea id="chat-texte" rows="2" placeholder="Écrivez ou touchez le micro…" aria-label="Votre message"></textarea>' +
       '<div class="chat-boutons"><button type="button" class="btn orange" id="chat-micro" data-act="assistantParler">🎙️ Parler</button>' +
-      '<button type="button" class="btn primary" id="chat-envoyer" data-act="assistantEnvoyer">Envoyer</button></div></div></div>';
+      '<button type="button" class="btn primary" id="chat-envoyer" data-act="assistantEnvoyer">Envoyer</button></div></div></div>' + blocConnecteur();
+  }
+
+  /** Brancher Claude.ai (option « connecteur ») : un lien secret par administrateur */
+  function blocConnecteur() {
+    return '<div class="card" style="margin-top:16px"><h2>Utiliser Claude.ai avec l\'appli</h2>' +
+      '<p class="muted small" style="margin-top:0">Vous parlez à Claude dans claude.ai ou dans l\'application Claude (avec votre abonnement), et il lit et met à jour cette appli. ' +
+      'Créez un lien, puis collez-le dans Claude : <strong>Paramètres › Connecteurs › Ajouter un connecteur personnalisé</strong>. ' +
+      'Le lien donne accès à vos données : ne le partagez pas. Vous pouvez le retirer ici à tout moment.</p>' +
+      '<div id="mcp-liste" class="muted small">Chargement des liens…</div>' +
+      '<div class="actions" style="margin-top:10px"><button class="btn" data-act="mcpCreer">Créer un lien pour Claude.ai</button></div></div>';
+  }
+
+  async function chargerLiensMcp() {
+    if (!$('#mcp-liste')) return;
+    try {
+      const liens = await api('mcpListe', {});
+      const z = $('#mcp-liste'); if (!z) return;
+      z.innerHTML = liens.length ? '<ul class="mini-list">' + liens.map((l) => '<li><span>' + esc(l.nom) + ' · ' + esc(l.email) + '<br><span class="muted small">créé le ' + esc(String(l.cree).slice(0, 10)) + '</span></span>' +
+        '<span class="actions" style="justify-content:flex-end"><button class="link danger" data-act="mcpRetirer" data-id="' + esc(l.id) + '">retirer</button></span></li>').join('') + '</ul>' : 'Aucun lien pour le moment.';
+    } catch (e) { const z = $('#mcp-liste'); if (z) z.textContent = 'Liste indisponible : ' + e.message; }
   }
 
   function dire(texte) {
@@ -3625,6 +3639,22 @@
     },
     assistantCleRetirer: () => FORMS.confirmer('Retirer la clé ?', 'L\'assistant ne répondra plus tant qu\'une clé n\'est pas remise.', 'Retirer',
       () => agir('assistantCle', { retirer: true }, 'Clé retirée').then(() => afficher()), 'danger'),
+    mcpCreer: () => essayer(async () => {
+      const r = await agir('mcpCreer', { nom: 'Claude.ai' });
+      const url = r && r.resultat && r.resultat.url;
+      if (!url) throw new Error('Le lien n\'a pas pu être créé.');
+      fenetre({
+        titre: 'Votre lien pour Claude.ai', sousTitre: 'Copiez-le maintenant : il ne sera plus affiché ensuite (vous pourrez en créer un autre).',
+        corps: '<div class="field"><input type="text" readonly value="' + esc(url) + '" id="mcp-url" onfocus="this.select()"></div>' +
+          '<div class="actions"><button type="button" class="btn" data-mcpcopier>Copier le lien</button></div>' +
+          '<ol class="mini-steps"><li>Ouvrez claude.ai › Paramètres › Connecteurs.</li><li>« Ajouter un connecteur personnalisé » : donnez le nom « Suivi CSD » et collez le lien.</li><li>Dans une discussion, activez le connecteur, puis demandez par exemple « Fais-moi le point sur les devis à relancer ».</li></ol>',
+        bouton: 'Terminé',
+        apres: (form) => { form.querySelector('[data-mcpcopier]').onclick = () => copierLien(url, 'Lien copié'); },
+        valider: async () => { await afficher(); }
+      });
+    }),
+    mcpRetirer: (el) => FORMS.confirmer('Retirer ce lien ?', 'Claude.ai ne pourra plus accéder à l\'appli avec ce lien.', 'Retirer',
+      () => agir('mcpRetirer', { id: el.dataset.id }, 'Lien retiré').then(() => chargerLiensMcp()), 'danger'),
     assistantEnvoyer: () => { const c = $('#chat-texte'); assistantEnvoyer(c ? c.value : ''); },
     assistantParler: () => assistantMicro(),
     assistantIdee: (el) => assistantEnvoyer(el.dataset.t),
@@ -3842,6 +3872,7 @@
 
   function apresAffichage(page) {
     if (page === 'assistant') {
+      chargerLiensMcp();
       const t = $('#chat-texte'), v = $('#chat-voix'), fil = $('#chat-fil');
       if (fil) fil.scrollTop = fil.scrollHeight;
       if (t) t.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); assistantEnvoyer(t.value); } };
