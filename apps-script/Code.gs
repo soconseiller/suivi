@@ -647,6 +647,7 @@ function router_(action, d, user) {
     ignorer: function () { return changerEtape_(d.id, 'ignore', user, 'Rendez-vous ignoré'); },
     devisFait: function () { return devisFait_(d, user); },
     reponseClient: function () { return reponseClient_(d, user); },
+    ajouterTranches: function () { return ajouterTranches_(d, user); },
     ajouterCommande: function () { return ajouterCommande_(d, user); },
     ajouterCommandes: function () { return ajouterCommandes_(d, user); },
     tsCreer: function () { return tsCreer_(d, user); },
@@ -955,10 +956,10 @@ function devisFait_(d, user) {
 }
 
 /** Tranches saisies à la validation du devis : [{nom, montant, desc, date}] (2 à 12, sinon aucune) */
-function tranchesSaisies_(liste) {
+function tranchesSaisies_(liste, minimum) {
   const l = (Array.isArray(liste) ? liste : []).filter(function (t) { return t && String(t.nom || '').trim(); });
   if (!l.length) return [];
-  if (l.length < 2) throw erreur_('Pour un chantier par tranches, indiquez au moins 2 tranches (ou décochez la case).');
+  if (l.length < (minimum || 2)) throw erreur_('Pour un chantier par tranches, indiquez au moins 2 tranches (ou décochez la case).');
   if (l.length > 12) throw erreur_('12 tranches au maximum.');
   return l.map(function (t) {
     const m = String(t.montant === undefined || t.montant === null ? '' : t.montant).replace(/\s/g, '').replace(',', '.');
@@ -987,11 +988,52 @@ function creerTranche_(origine, t, num, total, user) {
     lat: origine.lat, lng: origine.lng, distanceKm: origine.distanceKm, zone: origine.zone,
     avancement: '0', demo: origine.demo || 'non', source: 'tranche', creeLe: horodatage_(now), majLe: horodatage_(now)
   };
-  const ct = champsTranche_(origine, t, num, origine.id);
+  const ct = champsTranche_(origine, t, num, origine.groupeId || origine.id);
   Object.keys(ct).forEach(function (k) { dos[k] = ct[k]; });
   insert_('Dossiers', dos);
-  log_(id, user, 'Tranche créée à la validation du devis', t.nom + ' (tranche ' + num + ' sur ' + total + ')' + (t.montant ? ' – ' + t.montant + ' €' : ''));
+  log_(id, user, 'Tranche créée', t.nom + (total ? ' (tranche ' + num + ' sur ' + total + ')' : ' (tranche ' + num + ')') + (t.montant ? ' – ' + t.montant + ' €' : ''));
   return id;
+}
+
+/**
+ * Découpe en tranches un devis DÉJÀ validé, ou ajoute des tranches à un chantier déjà découpé.
+ *  - dossier pas encore découpé : d.tranches[0] décrit ce dossier (il devient la tranche 1, il garde son étape),
+ *    les suivantes sont créées à « Matériel à commander » ;
+ *  - dossier déjà découpé : toutes les tranches de d.tranches sont des nouvelles tranches.
+ */
+function ajouterTranches_(d, user) {
+  const dos = dossierOuErreur_(d.id);
+  if (!dos.dateValidation || ['devis_a_faire', 'devis_envoye', 'refuse', 'ignore'].indexOf(dos.etape) >= 0) {
+    throw erreur_('Le devis doit d\'abord être validé par le client.');
+  }
+  const dejaDecoupe = !!dos.groupeId;
+  const tranches = tranchesSaisies_(d.tranches, dejaDecoupe ? 1 : 2);
+  if (!tranches.length) throw erreur_('Indiquez au moins une tranche.');
+  const groupeId = dos.groupeId || dos.id;
+  const freres = all_('Dossiers').filter(function (x) { return x.groupeId === groupeId; });
+  if (freres.length + (dejaDecoupe ? tranches.length : tranches.length - 1) > 12) throw erreur_('12 tranches au maximum pour un même devis.');
+  let num = freres.reduce(function (m, x) { return Math.max(m, Number(x.trancheNum || 0)); }, 0);
+  let nouvelles = tranches;
+  if (!dejaDecoupe) {
+    // Ce dossier devient la tranche 1 : son nom de chantier, s'il en a déjà un, est conservé (planning, commandes)
+    const ct = champsTranche_(dos, tranches[0], 1, groupeId);
+    if (dos.chantier) delete ct.chantier;
+    majDossier_(dos.id, ct);
+    log_(dos.id, user, 'Devis découpé en tranches', tranches.length + ' tranches – celle-ci : ' + tranches[0].nom);
+    num = 1;
+    nouvelles = tranches.slice(1);
+  }
+  const total = (dejaDecoupe ? freres.length : 1) + nouvelles.length;
+  const ids = nouvelles.map(function (t) {
+    num++;
+    return creerTranche_(trouver_('Dossiers', 'id', dos.id), t, num, total, user);
+  });
+  ids.forEach(function (idT) {
+    envoyerMaintenant_('nouvelle_commande', varsDossier_(trouver_('Dossiers', 'id', idT)), idT);
+    envoyerNouvelleBE_(trouver_('Dossiers', 'id', idT));
+    try { envoyerExcel_(idT, false); } catch (e) { Logger.log('Excel : ' + e); }
+  });
+  return ids;
 }
 
 function reponseClient_(d, user) {
