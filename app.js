@@ -2878,7 +2878,7 @@
           '« Parler » écrit ce que vous dites (relisez et corrigez). « Enregistrer un vocal » joint votre voix telle quelle.') +
         champ('Chantier concerné *', '<input type="search" data-savq placeholder="Chercher : client, chantier, commune…" autocomplete="off">' +
           '<select name="dossierId" size="5" data-savliste><option value="">— Chantier pas dans la liste —</option>' + chantiers.map(option).join('') + '</select>') +
-        '<div data-savlibre hidden>' + champ('Nom du client *', input('clientNom', '')) + champ('Téléphone', input('clientTel', '', 'tel')) + champ('Adresse', input('clientAdresse', '')) + '</div>' +
+        '<div data-savlibre hidden>' + champ('Nom du client *', input('clientNom', '')) + champ('Téléphone', input('clientTel', '', 'tel')) + champ('Adresse', input('clientAdresse', '') + '<div class="actions" style="margin-top:6px"><button type="button" class="btn small" data-geo-adresse>📍 Utiliser ma position</button></div>') + '</div>' +
         '<div class="field"><span>Urgence</span><div class="choices" role="radiogroup">' +
         '<label><input type="radio" name="urgence" value="bloquant"><span>Urgent</span></label>' +
         '<label><input type="radio" name="urgence" value="genant" checked><span>Gênant</span></label>' +
@@ -2893,6 +2893,17 @@
         const btnV = form.querySelector('[data-savvocal]');
         const sel = form.querySelector('[data-savliste]');
         const libre = form.querySelector('[data-savlibre]');
+        const geo = form.querySelector('[data-geo-adresse]');
+        geo.onclick = async () => {
+          geo.disabled = true;
+          try {
+            const p = await maPosition();
+            const r = await api('adresseGps', { lat: p.lat, lng: p.lng });
+            form.querySelector('[name=clientAdresse]').value = r.adresse || (p.lat + ', ' + p.lng);
+            toast(r.adresse ? 'Adresse trouvée' : 'Adresse introuvable : position GPS inscrite');
+          } catch (e) { toast(e.message || 'Position introuvable'); }
+          geo.disabled = false;
+        };
         let rec = null, mr = null, flux = null, morceaux = [], vocal = null;
         form._vocal = () => vocal;
         const arreter = () => {
