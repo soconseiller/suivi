@@ -1051,7 +1051,7 @@ function envoyerFichier_(d, user) {
  * ================================================================== */
 
 const LIB_STATUT_SAV = { a_traiter: 'À traiter', planifie: 'Planifié', fait: 'Fait', refuse: 'Refusé / hors garantie' };
-const LIB_URGENCE_SAV = { bloquant: 'bloquant', genant: 'gênant', cosmetique: 'cosmétique' };
+const LIB_URGENCE_SAV = { bloquant: 'urgent', genant: 'gênant', cosmetique: 'détail' };
 
 /** Clé secrète du programme (créée au premier besoin) : sert à signer les liens donnés aux clients */
 function savJeton_(dossierId) {
@@ -1492,6 +1492,7 @@ function assistantSysteme_() {
     "- Si plusieurs dossiers peuvent correspondre à ce qui est dit, demande lequel avant de proposer une modification.\n" +
     "- Mails et courriers : rédige le texte complet (objet puis corps), vouvoiement, ton aimable et direct, signé « " + (r.entreprise || 'L\'équipe') + " ». Tu n'envoies rien toi-même.\n" +
     "- Compte rendu : factuel, daté, avec ce qui a été fait, ce qui reste, les points à surveiller.\n" +
+    "- Urgence d'un SAV : bloquant = « Urgent », genant = « Gênant », cosmetique = « Détail » (utilise ces mots avec l'administrateur).\n" +
     "- Les étapes d'un dossier, dans l'ordre : " + Object.keys(ETAPES).map(function (k) { return k + ' = ' + ETAPES[k]; }).join(' ; ') + '.';
 }
 

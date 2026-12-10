@@ -466,6 +466,16 @@ ol.etapes .num { flex: 0 0 24px; height: 24px; border-radius: 50%; background: v
 .lieu-ligne .loupe-petite { margin-bottom: 0; }
 .lieu-ligne .loupe-res { max-height: 340px; }
 
+.histo-masque > summary { display: inline-block; cursor: pointer; list-style: none; }
+.histo-masque > summary::-webkit-details-marker { display: none; }
+.histo-masque[open] > summary { margin-bottom: 10px; }
+.carte-be[hidden] { display: none; }
+.sav-kv { margin: 0; }
+.sav-kv > div { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 7px 0; border-top: 1px solid #edf1e6; }
+.sav-kv > div:first-child { border-top: 0; }
+.sav-kv dt { flex: 0 0 150px; color: var(--muted); font-size: 14px; }
+.sav-kv dd { margin: 0; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+
 /* Assistant */
 .chat { padding: 0; display: flex; flex-direction: column; }
 .chat-fil { padding: 16px; min-height: 280px; max-height: 58vh; overflow-y: auto; }

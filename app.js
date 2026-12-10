@@ -958,8 +958,8 @@
         : '<p class="muted">Aucune facture demandée.</p>') + '</div>' +
       (mod('documents') ? '<div class="card"><h2>Documents</h2>' + blocDocuments(d, S.dossier.documents || []) + '</div>' : '') +
       (mod('discussion') ? '<div class="card"><h2>Discussion du chantier</h2>' + blocDiscussion(d, commentaires) + '</div>' : '') +
-      '<div class="card"><h2>Historique</h2><ul class="history">' + historique.map((h) =>
-        '<li><span class="when">' + fr(h.date) + '</span><span><strong>' + esc(h.action) + '</strong>' + (h.note ? ' – ' + esc(h.note) : '') + ' <span class="muted">· ' + esc(h.qui) + '</span></span></li>').join('') + '</ul></div>' +
+      '<div class="card"><h2>Historique</h2><details class="histo-masque"><summary class="btn small ghost">Afficher l\'historique (' + historique.length + ')</summary><ul class="history">' + historique.map((h) =>
+        '<li><span class="when">' + fr(h.date) + '</span><span><strong>' + esc(h.action) + '</strong>' + (h.note ? ' – ' + esc(h.note) : '') + ' <span class="muted">· ' + esc(h.qui) + '</span></span></li>').join('') + '</ul></details></div>' +
       '<div class="card"><h2>Statut du dossier</h2><p class="muted small" style="margin-top:0">En cas d\'erreur, revenez à l\'étape précédente ou supprimez le dossier. Chaque changement est noté dans l\'historique avec son motif.</p>' +
       '<div class="actions">' + (btnRetour(d) ? btnRetour(d).replace('btn ghost', 'btn') : '<span class="muted small">Première étape : pas de retour possible.</span>') +
       '<button class="btn" data-act="fusionDossier" data-id="' + d.id + '">Fusionner avec d\'autres dossiers</button>' +
@@ -1090,15 +1090,14 @@
   /** Discussion du chantier : messages, photos et documents, visibles par toute l'équipe */
   function bulles(list, vuAvant) {
     if (!list.length) return '<p class="muted" style="margin:0">Pas encore de message. Écrivez le premier !</p>';
-    let repere = false;
-    return list.map((c) => {
-      const nouveau = vuAvant && !repere && c.date > vuAvant && c.auteurEmail !== moi();
-      if (nouveau) repere = true;
-      const sep = nouveau ? '<div class="chat-nouveaux" id="chat-nouveaux"><span>Nouveaux messages</span></div>' : '';
+    // Les plus récents en haut : le repère « nouveaux messages » se place sous le plus ancien des nouveaux
+    const premierNouveau = (list.find((c) => vuAvant && c.date > vuAvant && c.auteurEmail !== moi()) || {}).id;
+    return list.slice().reverse().map((c) => {
+      const sep = c.id && c.id === premierNouveau ? '<div class="chat-nouveaux" id="chat-nouveaux"><span>↑ Nouveaux messages</span></div>' : '';
       const mien = c.auteurEmail && c.auteurEmail === moi();
       const peut = mien || estAdmin();
       const type = c.photo ? 'photo' : c.fichier ? 'document' : 'message';
-      return sep + '<div class="bulle' + (mien ? ' moi' : '') + '" data-type="' + type + '" data-auteur="' + esc(c.auteur) + '" data-date="' + esc(String(c.date).slice(0, 10)) +
+      return '<div class="bulle' + (mien ? ' moi' : '') + '" data-type="' + type + '" data-auteur="' + esc(c.auteur) + '" data-date="' + esc(String(c.date).slice(0, 10)) +
         '" data-texte="' + esc(sansAccent([c.texte, c.nomFichier, c.auteur].join(' '))) + '"><div class="qui"><span><strong>' + esc(c.auteur) + '</strong> · ' + fr(c.date, true) + '</span>' +
         (peut ? '<span>' + (c.texte ? '<button class="link" data-act="modifCom" data-id="' + c.id + '">modifier</button> · ' : '') +
           '<button class="link danger" data-act="supprCom" data-id="' + c.id + '">supprimer</button></span>' : '') + '</div>' +
@@ -1106,7 +1105,7 @@
         (c.photo ? '<a class="photo" href="https://drive.google.com/file/d/' + esc(c.photo) + '/view" target="_blank" rel="noopener">' +
           '<img src="https://drive.google.com/thumbnail?id=' + esc(c.photo) + '&sz=w480" alt="Photo du chantier" loading="lazy" onerror="this.outerHTML=\'<span class=alt>Voir la photo</span>\'"></a>' : '') +
         (c.fichier ? '<a class="fichier" href="https://drive.google.com/file/d/' + esc(c.fichier) + '/view" target="_blank" rel="noopener">📄 ' + esc(c.nomFichier || 'Document') + '</a>' : '') +
-        '</div>';
+        '</div>' + sep;
     }).join('');
   }
   /** Applique la recherche de la discussion (mots, type, auteur, dates) */
@@ -1144,14 +1143,17 @@
       '<div class="actions" style="align-items:center"><span class="muted small" id="chat-compte"></span><button type="button" class="link" data-chatreset>Effacer la recherche</button></div>' +
       '</div></details>' : '';
     const vu = S.dossier && S.dossier.dossier.id === d.id ? S.dossier.vuAvant || '' : '';
-    return recherche + '<div class="chat" id="chat" data-id="' + d.id + '" data-vu="' + esc(vu) + '" data-der="' + esc(list.length ? list[list.length - 1].id : '') + '">' + bulles(list, vu) + '</div>' +
-      (list.length > 3 ? '<div class="chat-nav"><button type="button" class="link" data-chatscroll="haut">↑ Premiers messages</button>' +
-        '<button type="button" class="link" data-chatscroll="bas">↓ Derniers messages</button></div>' : '') +
+    // Zone de saisie en haut, messages les plus récents juste dessous
+    return recherche +
       '<div class="chat-saisie"><textarea id="com-txt" rows="2" placeholder="Votre message… (pour dicter, touchez le micro du clavier)" aria-label="Message"></textarea>' +
       '<button class="btn primary" data-act="ajoutCom" data-id="' + d.id + '">Envoyer</button></div>' +
-      '<div class="chat-outils"><label class="btn small">📷 Photo<input type="file" accept="image/*" capture="environment" hidden data-upload="chat" data-dossier="' + d.id + '"></label>' +
+      '<div class="chat-outils"><label class="btn small">📷 Prendre une photo<input type="file" accept="image/*" capture="environment" hidden data-upload="chat" data-dossier="' + d.id + '"></label>' +
+      '<label class="btn small">🖼️ Galerie<input type="file" accept="image/*" hidden data-upload="chat" data-dossier="' + d.id + '"></label>' +
       '<label class="btn small">📎 Document<input type="file" hidden data-upload="chat" data-dossier="' + d.id + '"></label>' +
-      '<span class="muted small" style="align-self:center">Visible par toute l\'équipe.</span></div>';
+      '<span class="muted small" style="align-self:center">Visible par toute l\'équipe.</span></div>' +
+      '<div class="chat" id="chat" data-id="' + d.id + '" data-vu="' + esc(vu) + '" data-der="' + esc(list.length ? list[list.length - 1].id : '') + '">' + bulles(list, vu) + '</div>' +
+      (list.length > 3 ? '<div class="chat-nav"><button type="button" class="link" data-chatscroll="haut">↑ Plus récents</button>' +
+        '<button type="button" class="link" data-chatscroll="bas">↓ Plus anciens</button></div>' : '');
   }
 
   /* ================================================================
@@ -2640,7 +2642,7 @@
   }
 
   const SAV_STATUT = { a_traiter: 'À traiter', planifie: 'Planifié', fait: 'Fait', refuse: 'Refusé / hors garantie' };
-  const SAV_URGENCE = { bloquant: 'Bloquant', genant: 'Gênant', cosmetique: 'Cosmétique' };
+  const SAV_URGENCE = { bloquant: 'Urgent', genant: 'Gênant', cosmetique: 'Détail' };
   const SAV_COULEUR = { a_traiter: 'red', planifie: 'amber', fait: 'green', refuse: 'grey' };
   async function copierLien(url, message) {
     try { await navigator.clipboard.writeText(url); toast(message); }
@@ -2655,7 +2657,7 @@
   const euros = (x) => (Math.round(x * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
   const savDocsDe = (id) => (S.data.savDocs || []).filter((x) => x.element === id);
   const pillSav = (s) => '<span class="pill ' + SAV_COULEUR[s.statut] + '">' + esc(SAV_STATUT[s.statut] || s.statut) + '</span>' +
-    (s.urgence === 'bloquant' ? ' <span class="pill red">Bloquant</span>' : s.urgence === 'cosmetique' ? ' <span class="pill grey">Cosmétique</span>' : '') +
+    (s.urgence === 'bloquant' ? ' <span class="pill red">Urgent</span>' : s.urgence === 'cosmetique' ? ' <span class="pill grey">Détail</span>' : '') +
     (s.facturation === 'a_facturer' ? ' <span class="pill amber">À facturer</span>' : s.facturation === 'facture' ? ' <span class="pill green">Facturé</span>' : '');
 
   function vueSav() {
@@ -2733,7 +2735,8 @@
         ['Adresse', s.clientAdresse ? '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.clientAdresse) + '" target="_blank" rel="noopener">' + esc(s.clientAdresse) + '</a>' : '']
       ]) + '</div>' +
       '<div class="card"><h2>Photos et vocaux</h2>' + bloc +
-      '<div class="actions" style="margin-top:12px"><label class="btn small">📷 Ajouter une photo<input type="file" accept="image/*,audio/*" hidden multiple data-savfichier data-id="' + s.id + '"></label></div></div>' +
+      '<div class="actions" style="margin-top:12px"><label class="btn small">📷 Prendre une photo<input type="file" accept="image/*" capture="environment" hidden data-savfichier data-id="' + s.id + '"></label>' +
+      '<label class="btn small">🖼️ Galerie<input type="file" accept="image/*,audio/*" hidden multiple data-savfichier data-id="' + s.id + '"></label></div></div>' +
       '</div><div>' +
       '<div class="card"><h2>Suivi</h2>' + kv([
         ['Statut', esc(SAV_STATUT[s.statut])],
@@ -2768,9 +2771,9 @@
           '<select name="dossierId" size="5" data-savliste><option value="">— Chantier pas dans la liste —</option>' + chantiers.map(option).join('') + '</select>') +
         '<div data-savlibre hidden>' + champ('Nom du client *', input('clientNom', '')) + champ('Téléphone', input('clientTel', '', 'tel')) + champ('Adresse', input('clientAdresse', '')) + '</div>' +
         '<div class="field"><span>Urgence</span><div class="choices" role="radiogroup">' +
-        '<label><input type="radio" name="urgence" value="bloquant"><span>Bloquant</span></label>' +
+        '<label><input type="radio" name="urgence" value="bloquant"><span>Urgent</span></label>' +
         '<label><input type="radio" name="urgence" value="genant" checked><span>Gênant</span></label>' +
-        '<label><input type="radio" name="urgence" value="cosmetique"><span>Cosmétique</span></label></div></div>' +
+        '<label><input type="radio" name="urgence" value="cosmetique"><span>Détail</span></label></div></div>' +
         champ('Photos (facultatif)', '<input type="file" name="savPhotos" accept="image/*" multiple>'),
       bouton: 'Envoyer le SAV', classe: 'orange',
       apres: (form) => {
@@ -3155,7 +3158,9 @@
     },
     planning(id) {
       const d = parId(id);
-      const techs = S.data.users.filter((u) => u.actif !== 'non');
+      // Seulement les techniciens (et les administrateurs qui travaillent sur les chantiers) ; ceux déjà prévus restent affichés
+      const dejaPrevus = (d.techniciens || '').split(',').concat(...interventionsDe(id).map((x) => String(x.techniciens || '').split(',')));
+      const techs = S.data.users.filter((u) => u.actif !== 'non' && (u.role === 'technicien' || (u.role === 'admin' && u.chantiers === 'oui') || dejaPrevus.indexOf(u.email) >= 0));
       const choisis = (d.techniciens || '').split(',');
       let its = interventionsDe(id).map((x) => ({ id: x.id, date: x.date, creneau: x.creneau, dateFin: x.dateFin || x.date, creneauFin: x.creneauFin || x.creneau, travaux: x.travaux,
         techniciens: x.techniciens || d.techniciens || '' }));
@@ -4030,7 +4035,7 @@
     clearInterval(S.chatTimer);
     if (chat) {
       const repere = $('#chat-nouveaux');
-      chat.scrollTop = repere ? repere.offsetTop - chat.offsetTop - 8 : chat.scrollHeight;
+      chat.scrollTop = 0; // les plus récents sont en haut (le repère « nouveaux messages » est juste dessous)
       if (S.chatFiltre && S.chatFiltre.dossier === chat.dataset.id) {
         document.querySelectorAll('[data-chatfiltre]').forEach((x) => { x.value = S.chatFiltre[x.dataset.chatfiltre] || ''; });
       } else S.chatFiltre = null;
@@ -4049,7 +4054,7 @@
           c.innerHTML = bulles(list, c.dataset.vu);
           filtrerChat();
           c.dataset.der = der;
-          c.scrollTop = c.scrollHeight;
+          c.scrollTop = 0;
         } catch (e) { /* on réessaiera au prochain passage */ }
       }, 30000);
     }
