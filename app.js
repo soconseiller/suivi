@@ -79,7 +79,13 @@
   };
   const prenom = (email) => String(nomUser(email) || '').split(' ')[0];
   // À changer en même temps que VERSION_PROGRAMME dans Code.gs
+<<<<<<< HEAD
   const VERSION_ECRANS = '2026-12-01 n°25';
+||||||| parent of e61ebe1 (Assistant : saisie et test de la clé Claude directement dans l'appli)
+  const VERSION_ECRANS = '2026-12-04 n°14';
+=======
+  const VERSION_ECRANS = '2026-12-04 n°15';
+>>>>>>> e61ebe1 (Assistant : saisie et test de la clé Claude directement dans l'appli)
   const moi = () => S.data.user.email;
   /** Commande réellement passée (pas une simple demande de matériel d'un technicien) */
   const passee = (c) => c.statut !== 'demandee';
@@ -2545,13 +2551,14 @@
       return '<div class="page-head"><div><h1>Assistant</h1><p>Parlez-lui, il lit vos dossiers et prépare le travail.</p></div></div>' +
         '<div class="card"><h2>Il reste à l\'activer</h2><ol class="mini-steps">' +
         '<li>Créez un compte sur <strong>console.anthropic.com</strong>, ajoutez quelques euros de crédit (5 € suffisent pour longtemps), puis créez une « clé API ».</li>' +
-        '<li>Ouvrez le projet Google Apps Script de cette appli › <strong>Paramètres du projet</strong> › <strong>Propriétés du script</strong> › ajoutez une propriété nommée <strong>CLAUDE_CLE</strong> avec la clé comme valeur.</li>' +
-        '<li>Revenez ici et rechargez la page.</li></ol>' +
-        '<p class="muted small">Ce que vous écrivez à l\'assistant, ainsi que les informations des dossiers qu\'il consulte (clients, adresses, avancement), sont envoyés à Anthropic (Claude) pour obtenir la réponse. La clé reste dans le programme Google, jamais dans les écrans.</p></div>';
+        '<li>Copiez cette clé (elle commence par « sk-ant- »), puis collez-la ci-dessous. Elle est vérifiée tout de suite.</li></ol>' +
+        '<div class="actions" style="margin:10px 0"><button class="btn primary" data-act="assistantCle">Coller ma clé</button></div>' +
+        '<p class="muted small">Ce que vous écrivez à l\'assistant, ainsi que les informations des dossiers qu\'il consulte (clients, adresses, avancement), sont envoyés à Anthropic (Claude) pour obtenir la réponse. La clé est gardée côté serveur : elle n\'est jamais affichée ni renvoyée dans les écrans.</p></div>';
     }
     return '<div class="page-head"><div><h1>Assistant</h1><p>Il lit vos dossiers, rédige, et propose : rien ne change sans votre clic.</p></div>' +
       '<div class="actions"><label class="check"><input type="checkbox" id="chat-voix"' + (st.voix ? ' checked' : '') + '> Lire les réponses à voix haute</label>' +
-      (st.msgs.length ? '<button class="btn small ghost" data-act="assistantNouveau">Nouvelle discussion</button>' : '') + '</div></div>' +
+      (st.msgs.length ? '<button class="btn small ghost" data-act="assistantNouveau">Nouvelle discussion</button>' : '') +
+      '<button class="btn small ghost" data-act="assistantCle">Clé Claude</button></div></div>' +
       '<div class="card chat"><div id="chat-fil" class="chat-fil">' + fenetreChat() + '</div>' +
       '<div class="chat-saisie"><textarea id="chat-texte" rows="2" placeholder="Écrivez ou touchez le micro…" aria-label="Votre message"></textarea>' +
       '<div class="chat-boutons"><button type="button" class="btn orange" id="chat-micro" data-act="assistantParler">🎙️ Parler</button>' +
@@ -3606,6 +3613,18 @@
     docDevis: (el) => FORMS.docDevis(el.dataset.id),
     deposer: (el) => FORMS.deposer(el.dataset.id),
     renommerDoc: (el) => FORMS.renommerDoc(el.dataset.id),
+    assistantCle: () => {
+      const active = S.data.reglages.assistantOk === 'oui';
+      fenetre({
+        titre: 'Clé Claude', sousTitre: active ? 'Une clé est déjà enregistrée. Collez-en une nouvelle pour la remplacer.' : 'Collez ici la clé créée sur console.anthropic.com.',
+        corps: champ('Clé *', input('cle', '', 'password', 'autocomplete="off" placeholder="sk-ant-…" spellcheck="false"')) +
+          (active ? '<p class="muted small"><button type="button" class="link danger" data-act="assistantCleRetirer">Retirer la clé (l\'assistant s\'arrête)</button></p>' : ''),
+        bouton: 'Enregistrer la clé',
+        valider: async (v) => { await agir('assistantCle', { cle: v.cle }, 'Clé enregistrée : l\'assistant est prêt'); await afficher(); }
+      });
+    },
+    assistantCleRetirer: () => FORMS.confirmer('Retirer la clé ?', 'L\'assistant ne répondra plus tant qu\'une clé n\'est pas remise.', 'Retirer',
+      () => agir('assistantCle', { retirer: true }, 'Clé retirée').then(() => afficher()), 'danger'),
     assistantEnvoyer: () => { const c = $('#chat-texte'); assistantEnvoyer(c ? c.value : ''); },
     assistantParler: () => assistantMicro(),
     assistantIdee: (el) => assistantEnvoyer(el.dataset.t),

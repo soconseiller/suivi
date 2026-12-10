@@ -25,7 +25,13 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
+<<<<<<< HEAD
 const VERSION_PROGRAMME = '2026-12-01 n°25';
+||||||| parent of e61ebe1 (Assistant : saisie et test de la clé Claude directement dans l'appli)
+const VERSION_PROGRAMME = '2026-12-04 n°14';
+=======
+const VERSION_PROGRAMME = '2026-12-04 n°15';
+>>>>>>> e61ebe1 (Assistant : saisie et test de la clé Claude directement dans l'appli)
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -615,6 +621,7 @@ function router_(action, d, user) {
     dossierDepuisAgenda: function () { return dossierDepuisAgenda_(d, user); },
     modifierDossier: function () { return modifierDossier_(d, user); },
     assistantAppliquer: function () { return assistantAppliquer_(d, user); },
+    assistantCle: function () { return assistantCle_(d, user); },
     ignorer: function () { return changerEtape_(d.id, 'ignore', user, 'Rendez-vous ignoré'); },
     devisFait: function () { return devisFait_(d, user); },
     reponseClient: function () { return reponseClient_(d, user); },
@@ -1605,6 +1612,27 @@ function assistant_(d, user) {
     }) });
   }
   return { texte: texte || (propositions.length ? 'Voici ce que je propose :' : 'Je n\'ai pas de réponse.'), propositions: propositions };
+}
+
+/** Enregistre (ou retire) la clé Claude depuis l'appli : jamais renvoyée aux écrans */
+function assistantCle_(d, user) {
+  adminSeul_(user);
+  const props = PropertiesService.getScriptProperties();
+  if (d.retirer) { props.deleteProperty('CLAUDE_CLE'); log_('', user, 'Assistant', 'Clé retirée'); return { ok: true }; }
+  const cle = String(d.cle || '').trim();
+  if (cle.length < 20 || /\s/.test(cle)) throw erreur_("Cette clé ne ressemble pas à une clé Claude : copiez-la en entier, sans espace.");
+  const rep = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': cle, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify({ model: ASSISTANT_MODELE, max_tokens: 5, messages: [{ role: 'user', content: 'Bonjour' }] })
+  });
+  const code = rep.getResponseCode();
+  if (code === 401 || code === 403) throw erreur_("Cette clé est refusée par Claude. Vérifiez qu'elle est copiée en entier.");
+  if (code === 400 && /credit|balance/i.test(rep.getContentText())) throw erreur_("La clé est bonne, mais le compte n'a plus de crédit : ajoutez-en sur console.anthropic.com puis réessayez.");
+  if (code !== 200) throw erreur_("Claude n'a pas pu valider la clé pour le moment (code " + code + "). Réessayez dans un instant.");
+  props.setProperty('CLAUDE_CLE', cle);
+  log_('', user, 'Assistant', 'Clé enregistrée');
+  return { ok: true };
 }
 
 /** Exécute une proposition validée d'un clic (mêmes fonctions que le reste de l'appli) */
