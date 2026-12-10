@@ -3384,14 +3384,36 @@
         }
       });
     },
-    adresse(id) {
+    adresse(id, auto) {
       const d = S.dossier && S.dossier.dossier.id === id ? S.dossier.dossier : parId(id);
+      let gps = null;
       fenetre({
         titre: 'Adresse du chantier', sousTitre: esc(nomChantier(d)),
-        corps: champ('Adresse *', input('adresse', d.lieu || '', 'text', 'placeholder="N°, rue, code postal, commune"'), 'L\'appli la place sur la carte et calcule la distance et la zone.'),
+        corps: champ('Adresse *', input('adresse', d.lieu || '', 'text', 'placeholder="N°, rue, code postal, commune"') +
+          '<div class="actions" style="margin-top:6px"><button type="button" class="btn small" data-geo-lieu>Je suis sur place : enregistrer ma position</button></div>',
+          'Tapez l\'adresse, ou touchez le bouton quand vous êtes sur place. L\'appli la place sur la carte et calcule la distance et la zone.'),
+        apres: (form) => {
+          const b = form.querySelector('[data-geo-lieu]');
+          b.onclick = async () => {
+            b.disabled = true;
+            try {
+              const p = await maPosition();
+              const r = await api('adresseGps', { lat: p.lat, lng: p.lng });
+              const texte = r.adresse || (p.lat + ', ' + p.lng);
+              form.querySelector('[name=adresse]').value = texte;
+              gps = { lat: p.lat, lng: p.lng, texte: texte };
+              toast(r.adresse ? 'Adresse trouvée : vérifiez puis enregistrez' : 'Adresse introuvable : position GPS inscrite');
+            } catch (e) { toast(e.message || 'Position introuvable'); }
+            b.disabled = false;
+          };
+          if (auto) b.click();
+        },
         valider: async (v) => {
           if (!v.adresse) throw new Error('Indiquez l\'adresse.');
-          const r = await agir('localiserChantier', { id: d.id, mode: 'adresse', adresse: v.adresse });
+          const donnees = (gps && gps.texte === v.adresse)
+            ? { id: d.id, mode: 'gps', lat: gps.lat, lng: gps.lng, adresse: v.adresse }
+            : { id: d.id, mode: 'adresse', adresse: v.adresse };
+          const r = await agir('localiserChantier', donnees);
           const z = r && r.resultat;
           toast('Adresse enregistrée' + (z && z.zone ? ' · ' + (z.zone === 'GD' ? 'grand déplacement' : 'zone ' + z.zone) + ' (' + String(z.distanceKm).replace('.', ',') + ' km)' : ''));
         }
@@ -3888,14 +3910,7 @@
     }),
     demandeMateriel: (el) => FORMS.demandeMateriel(el.dataset.id),
     adresse: (el) => FORMS.adresse(el.dataset.id),
-    position: (el) => essayer(async () => {
-      const pos = await maPosition();
-      if (pos.precision > 200 && !confirm('La position est imprécise (environ ' + pos.precision + ' m). L\'enregistrer quand même comme adresse du chantier ?')) return;
-      const r = await agir('localiserChantier', { id: el.dataset.id, mode: 'gps', lat: pos.lat, lng: pos.lng });
-      const z = r && r.resultat;
-      toast('Position enregistrée' + (z && z.lieu ? ' : ' + z.lieu : '') + (z && z.zone ? ' · ' + (z.zone === 'GD' ? 'grand déplacement' : 'zone ' + z.zone) : ''));
-      await afficher();
-    }),
+    position: (el) => FORMS.adresse(el.dataset.id, true),
     classerDoc: (el) => FORMS.classerDoc(el.dataset.id),
     demandeConge: (el) => FORMS.demandeConge(!!el.dataset.direct),
     deciderConge: (el) => FORMS.deciderConge(el.dataset.id, el.dataset.v),
