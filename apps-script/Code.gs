@@ -741,8 +741,8 @@ const estAdmin_ = function (user) { return user && user.role === 'admin'; };
 
 /** Étapes où un dossier est un « chantier » visible par les techniciens */
 function estChantier_(d) {
-  return ['planifie', 'en_cours', 'termine'].indexOf(d.etape) >= 0 ||
-    (d.dateDebut && ['commande', 'materiel'].indexOf(d.etape) >= 0);
+  // Dès que le devis est validé (commande, matériel…), le chantier est visible, même sans date et même si les étapes ne sont pas toutes validées
+  return ['commande', 'materiel', 'planifie', 'en_cours', 'termine'].indexOf(d.etape) >= 0;
 }
 
 /** Types de documents : [{ cle, lib }] */
