@@ -1068,8 +1068,6 @@ function ajouterTranches_(d, user) {
   });
   ids.forEach(function (idT) {
     envoyerMaintenant_('nouvelle_commande', varsDossier_(trouver_('Dossiers', 'id', idT)), idT);
-    envoyerNouvelleBE_(trouver_('Dossiers', 'id', idT));
-    try { envoyerExcel_(idT, false); } catch (e) { Logger.log('Excel : ' + e); }
   });
   return ids;
 }
