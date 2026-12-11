@@ -35,8 +35,8 @@ const OUTILS = [
     inputSchema: { type: 'object', properties: { dossierId: { type: 'string' }, pct: { type: 'integer', minimum: 0, maximum: 100 } }, required: ['dossierId', 'pct'] },
     annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: 'changer_etape', title: "Changer l'étape d'un dossier",
-    description: "Fait passer un dossier à l'étape : commande, materiel, planifie, en_cours ou facture. Modifie les données de l'appli.",
-    inputSchema: { type: 'object', properties: { dossierId: { type: 'string' }, etape: { type: 'string', enum: ['commande', 'materiel', 'planifie', 'en_cours', 'facture'] }, note: { type: 'string' } }, required: ['dossierId', 'etape'] },
+    description: "Change l'étape (le statut) d'un dossier : devis_a_faire, devis_envoye, commande (matériel à commander), materiel (matériel commandé), planifie, en_cours, termine (à facturer), facture, refuse, ignore. Modifie les données de l'appli.",
+    inputSchema: { type: 'object', properties: { dossierId: { type: 'string' }, etape: { type: 'string', enum: ['devis_a_faire', 'devis_envoye', 'commande', 'materiel', 'planifie', 'en_cours', 'termine', 'facture', 'refuse', 'ignore'] }, note: { type: 'string' } }, required: ['dossierId', 'etape'] },
     annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: 'ajouter_note', title: 'Ajouter un compte rendu au dossier',
     description: "Enregistre un texte (compte rendu de chantier ou de rendez-vous) dans les messages du dossier. Les personnes du dossier peuvent être notifiées.",
@@ -103,7 +103,7 @@ async function traiter(msg, jeton) {
         protocolVersion: (msg.params && msg.params.protocolVersion) || '2025-03-26',
         capabilities: { tools: {} },
         serverInfo: { name: 'elec-habitat', title: 'Elec Habitat – suivi des chantiers', version: '1.0.0' },
-        instructions: "Outils de l'appli de suivi des chantiers d'Elec Habitat (électricité). Cherche d'abord le dossier (chercher_dossiers) avant toute modification, et demande lequel si plusieurs conviennent."
+        instructions: "Outils de l'appli de suivi des chantiers d'Elec Habitat (électricité). Tu as accès à toutes les données (lire_donnees) et tu peux tout faire sauf supprimer : creer_dossier pour un nouveau dossier ou chantier, faire_action pour toutes les autres actions (la table « actions » de lire_donnees donne la liste et les champs). Cherche d'abord le dossier (chercher_dossiers) avant toute modification, et demande lequel si plusieurs conviennent."
       });
     case 'ping': return ok({});
     case 'tools/list': return ok({ tools: OUTILS });
