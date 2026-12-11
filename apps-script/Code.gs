@@ -25,7 +25,7 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
-const VERSION_PROGRAMME = '2026-12-10 n°26';
+const VERSION_PROGRAMME = '2026-12-11 n°27';
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -1696,6 +1696,17 @@ const ASSISTANT_OUTILS = [
     input_schema: { type: 'object', properties: { savId: { type: 'string' }, heures: { type: 'number' }, libelle: { type: 'string' }, date: { type: 'string', description: 'AAAA-MM-JJ, sinon aujourd\'hui' } }, required: ['savId', 'heures'] } },
   { name: 'proposer_sav_materiel', description: "PROPOSE d'ajouter du matériel utilisé sur une demande SAV. Validation obligatoire.",
     input_schema: { type: 'object', properties: { savId: { type: 'string' }, libelle: { type: 'string' }, quantite: { type: 'string' }, montant: { type: 'number', description: 'En euros, facultatif' } }, required: ['savId', 'libelle'] } },
+  { name: 'proposer_dossier', description: "PROPOSE de créer un nouveau dossier (client et chantier). Avant, vérifier avec chercher_dossiers qu'il n'existe pas déjà. Par défaut il arrive dans « Devis à faire ». Avec un numéro de devis, il arrive dans « Devis envoyé » (relances automatiques). Avec devisValide = true, il devient directement un chantier au stade « Devis validé » (mail « nouvelle commande » au bureau). Validation obligatoire.",
+    input_schema: { type: 'object', properties: {
+      clientNom: { type: 'string', description: 'Nom du client' },
+      chantier: { type: 'string', description: 'Nom du chantier (ex. : Dupont Tosse), facultatif' },
+      lieu: { type: 'string', description: 'Adresse ou commune' },
+      notes: { type: 'string', description: 'Ce qu\'il faut faire, contexte, téléphone…' },
+      dateRdv: { type: 'string', description: 'Date du rendez-vous ou du premier contact, AAAA-MM-JJ (défaut : aujourd\'hui)' },
+      numDevis: { type: 'string', description: 'Numéro du devis s\'il est déjà envoyé' },
+      devisValide: { type: 'boolean', description: 'true si le client a déjà accepté : le dossier devient un chantier' },
+      numCommande: { type: 'string', description: 'Numéro de commande, si devisValide' },
+      heuresPrevues: { type: 'number', description: 'Temps prévu pour le chantier, en heures, si devisValide' } }, required: ['clientNom'] } },
   { name: 'proposer_sav', description: "PROPOSE de créer une demande SAV. Indiquer le dossier si on le connaît, sinon le nom du client. Validation obligatoire.",
     input_schema: { type: 'object', properties: {
       dossierId: { type: 'string' }, clientNom: { type: 'string' }, description: { type: 'string' },
@@ -1815,6 +1826,24 @@ function assistantProposition_(nom, a) {
     if (!lib.length) return { erreur: 'Rien à modifier.' };
     if (champs.statut && !LIB_STATUT_SAV[champs.statut]) return { erreur: 'Statut inconnu.' };
     return { type: 'sav_modif', args: Object.assign({ savId: sv.id }, champs), resume: 'Modifier le SAV de ' + qui + ' : ' + lib.join(', ') + '.' };
+  }
+  if (nom === 'proposer_dossier') {
+    const client = String(a.clientNom || '').trim();
+    if (!client) return { erreur: 'Il faut le nom du client.' };
+    if (a.dateRdv && !/^\d{4}-\d{2}-\d{2}$/.test(String(a.dateRdv))) return { erreur: 'Date au format AAAA-MM-JJ.' };
+    const valide = a.devisValide === true || a.devisValide === 'true';
+    const h = Number(a.heuresPrevues) || 0;
+    const args = { clientNom: client.slice(0, 120), chantier: String(a.chantier || '').trim().slice(0, 120), lieu: String(a.lieu || '').trim().slice(0, 300),
+      notes: String(a.notes || '').trim().slice(0, 3000), dateRdv: a.dateRdv ? String(a.dateRdv) : '', numDevis: String(a.numDevis || '').trim().slice(0, 60),
+      devisValide: valide, numCommande: String(a.numCommande || '').trim().slice(0, 60), heuresPrevues: h > 0 && h < 10000 ? h : 0 };
+    // Un dossier ouvert au même nom de client : on le signale dans l'aperçu
+    const cle = normaliser_(client);
+    const proches = all_('Dossiers').filter(function (x) { return ['refuse', 'facture'].indexOf(x.etape) < 0 && !x.dateCloture && normaliser_(x.client).indexOf(cle) >= 0; }).slice(0, 3);
+    const ou = valide ? 'directement en chantier (Devis validé' + (args.numCommande ? ', commande ' + args.numCommande : '') + ')' : (args.numDevis ? 'dans « Devis envoyé » (devis ' + args.numDevis + ')' : 'dans « Devis à faire »');
+    return { type: 'dossier', args: args,
+      resume: 'Créer le dossier ' + (args.chantier || client) + (args.chantier ? ' (' + client + ')' : '') + ', ' + ou + '.',
+      apercu: [args.lieu ? 'Lieu : ' + args.lieu : '', args.notes, args.heuresPrevues ? 'Temps prévu : ' + args.heuresPrevues + ' h' : '',
+        proches.length ? 'Attention, dossier(s) déjà ouvert(s) pour ce client : ' + proches.map(function (x) { return x.chantier || x.client; }).join(', ') : ''].filter(Boolean).join('\n').slice(0, 600) };
   }
   if (nom === 'proposer_sav') {
     const n = nomDossier(a.dossierId);
@@ -2093,13 +2122,15 @@ function mcpAppel_(req) {
   const outil = String(req.outil || ''), a = req.args || {};
   const lectures = ['situation', 'chercher_dossiers', 'lire_dossier', 'lister_sav'];
   if (lectures.indexOf(outil) >= 0) return assistantExecuter_(outil, a);
-  const ecritures = { noter_avancement: 'proposer_avancement', changer_etape: 'proposer_etape', ajouter_note: 'proposer_note', creer_sav: 'proposer_sav', modifier_sav: 'proposer_sav_modif', supprimer_sav: 'proposer_sav_suppression', ajouter_heures_sav: 'proposer_sav_heures', ajouter_materiel_sav: 'proposer_sav_materiel' };
+  const ecritures = { creer_dossier: 'proposer_dossier', noter_avancement: 'proposer_avancement', changer_etape: 'proposer_etape', ajouter_note: 'proposer_note', creer_sav: 'proposer_sav', modifier_sav: 'proposer_sav_modif', supprimer_sav: 'proposer_sav_suppression', ajouter_heures_sav: 'proposer_sav_heures', ajouter_materiel_sav: 'proposer_sav_materiel' };
   if (!ecritures[outil]) throw erreur_('Outil inconnu.');
   const p = assistantProposition_(ecritures[outil], a);
   if (p.erreur) return { erreur: p.erreur };
   assistantAppliquer_(p, user);
   log_(p.args.dossierId || '', user, 'Connecteur Claude', outil + (p.args.savId ? ' (SAV ' + p.args.savId + ')' : ''));
-  return { ok: true, fait: p.resume };
+  const r = { ok: true, fait: p.resume.replace(/^Créer /, 'Créé : ') };
+  if (p.apercu && /Attention/.test(p.apercu)) r.remarque = p.apercu.split('\n').filter(function (l) { return /Attention/.test(l); })[0];
+  return r;
 }
 
 /** Exécute une proposition validée d'un clic (mêmes fonctions que le reste de l'appli) */
@@ -2116,6 +2147,15 @@ function assistantAppliquer_(d, user) {
   if (d.type === 'sav_suppr') { savSupprimer_({ id: a.savId }, user); return { ok: true }; }
   if (d.type === 'sav_heures') { savLigne_({ savId: a.savId, genre: 'temps', heures: a.heures, libelle: a.libelle, date: a.date }, user); return { ok: true }; }
   if (d.type === 'sav_materiel') { savLigne_({ savId: a.savId, genre: 'materiel', libelle: a.libelle, quantite: a.quantite, montant: a.montant }, user); return { ok: true }; }
+  if (d.type === 'dossier') {
+    const id = creerDossier_({ client: a.clientNom, lieu: a.lieu, notes: a.notes, dateRdv: a.dateRdv, numDevis: a.numDevis }, user);
+    if (a.chantier) majDossier_(id, { chantier: a.chantier });
+    if (a.devisValide) {
+      if (!a.numDevis) majDossier_(id, { etape: 'devis_envoye', dateDevis: jour_(new Date()) });
+      reponseClient_({ id: id, type: 'valide', numCommande: a.numCommande, tempsValeur: a.heuresPrevues || '', tempsUnite: 'heure' }, user);
+    }
+    return { ok: true, dossierId: id };
+  }
   if (d.type === 'sav') { return savCreer_({ dossierId: a.dossierId, clientNom: a.clientNom, description: a.description, urgence: a.urgence }, user); }
   throw erreur_('Action inconnue.');
 }
