@@ -570,3 +570,6 @@ html[data-theme=sombre] .login-logo { background: #15172B; }
 html[data-theme=sombre] .toast { background: #2B2F3B; color: #fff; }
 html[data-theme=sombre] .pill.msg, html[data-theme=sombre] .chat-msg.user .chat-bulle, html[data-theme=sombre] .days input:checked + span,
 html[data-theme=sombre] .nav a.active .badge, html[data-theme=sombre] .brand-mark { color: #10121A; }
+
+.chat-faits { list-style: none; margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--green-soft); color: var(--ink); font-size: 13px; }
+.chat-faits li + li { margin-top: 3px; }

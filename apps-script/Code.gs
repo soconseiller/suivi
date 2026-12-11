@@ -25,7 +25,7 @@ const CONFIG = {
 
 const NOM_APPLI = 'Elec Habitat';
 // Numéro de version, affiché en bas du menu de l'appli (pour vérifier que le dernier déploiement est en service)
-const VERSION_PROGRAMME = '2026-12-11 n°27';
+const VERSION_PROGRAMME = '2026-12-11 n°28';
 
 /* ==================================================================
  * 1. STRUCTURE DES DONNÉES
@@ -1664,9 +1664,89 @@ function planifier_(d, user) {
 
 const ASSISTANT_MODELE = 'claude-sonnet-5-5';
 const ASSISTANT_LIMITE_JOUR = 150;      // échanges par jour, tous administrateurs confondus (garde-fou de coût)
-const ASSISTANT_ETAPES_OK = ['commande', 'materiel', 'planifie', 'en_cours', 'facture'];
+const ASSISTANT_ETAPES_OK = Object.keys(ETAPES);
+
+/** Actions de l'appli que l'IA peut faire : [ce que ça fait, champs de « donnees »] */
+const IA_ACTIONS = {
+  creerDossier: ["Créer un dossier (arrive dans Devis à faire, ou Devis envoyé avec numDevis)", "client*, lieu, notes, dateRdv (AAAA-MM-JJ), numDevis"],
+  modifierDossier: ["Modifier un dossier", "id*, champs* = { client, chantier, lieu, numDevis, commentaireDevis, delaiRelance, prochaineRelance, numCommande, dateDebut, dateFin, techniciens (adresses séparées par des virgules), tempsValeur, tempsUnite (jour | demi | heure) }"],
+  etape: ["Changer l'étape (le statut) d'un dossier, sans autre effet", "id*, etape* (" + Object.keys(ETAPES).join(' | ') + "), note"],
+  devisFait: ["Le devis est fait et envoyé : le dossier passe en Devis envoyé (relances automatiques)", "id*, numDevis*, commentaire"],
+  reponseClient: ["Réponse du client à un devis envoyé : validé (devient un chantier, mail au bureau), refusé ou relance reportée", "id*, type* (valide | refuse | report), numCommande, tempsValeur, tempsUnite (jour | demi | heure), tranches [{ nom, montant, description, date }], motif, commentaire (refus), date, notes (report)"],
+  ignorer: ["Ignorer un dossier venu de l'agenda", "id*"],
+  ajouterTranches: ["Découper un chantier en tranches", "id*, tranches* [{ nom, montant, description, date }]"],
+  ajouterCommande: ["Enregistrer une commande de matériel passée", "dossierId*, fournisseur*, dateLivraison*, dateCommande, chantier, commentaire, commandeId (si c'est la demande d'un technicien)"],
+  ajouterCommandes: ["Enregistrer plusieurs commandes d'un coup", "lignes* [{ dossierId, fournisseur, dateCommande, dateLivraison, commentaire }]"],
+  modifierCommande: ["Modifier une commande", "id*, fournisseur, dateCommande, dateLivraison, commentaire, statut"],
+  demanderMateriel: ["Demande de matériel pour un chantier (une ligne par article)", "dossierId*, lignes* [{ article, fournisseur }], commentaire"],
+  receptionCommande: ["Réception d'une commande", "id*, statut* (conforme | non_conforme | partielle), dateReception, numBL, receptionPar, commentaire, nouvelleDate (si partielle)"],
+  tsDecider: ["Accepter ou refuser des travaux supplémentaires", "id*, decision* (accepte | refuse), motif"],
+  rafAjouter: ["Ajouter des points au reste à faire d'un chantier (un par ligne)", "dossierId*, libelle*"],
+  rafCocher: ["Cocher ou décocher un point du reste à faire", "id*, fait* (true | false)"],
+  rafValider: ["Valider le reste à faire d'un chantier", "dossierId*"],
+  planifier: ["Planifier un chantier (périodes d'intervention, techniciens)", "id*, interventions* [{ date, dateFin, creneau (journee | matin | apresmidi), techniciens, note }], techniciens, chantier"],
+  avancement: ["Mettre à jour l'avancement d'un chantier", "id*, pct* (0 à 100)"],
+  commentaire: ["Écrire un message dans la discussion d'un dossier (prévient l'équipe)", "id*, texte*"],
+  modifierCommentaire: ["Corriger un message", "id*, texte*"],
+  demandeFactureInter: ["Demander une facture intermédiaire", "id*, pct* (1 à 99), commentaire"],
+  chantierTermine: ["Déclarer un chantier terminé (passe à facturer)", "id*, pvStatut (sans_reserve | avec_reserves | refuse), commentaire"],
+  factureFaite: ["Noter une facture comme faite", "factureId*"],
+  sansFacture: ["Clore sans facture (garantie…)", "factureId*, motif"],
+  modifierFacture: ["Modifier une demande de facture", "id*, pourcentage, commentaire"],
+  enregistrerPV: ["Enregistrer l'état du PV de réception", "id*, pvStatut* (sans_reserve | avec_reserves | refuse), reserves, sansMail (true pour ne pas envoyer le mail)"],
+  renommerDocument: ["Renommer un document", "id*, nom*"],
+  classerDocument: ["Changer un document de dossier", "id*, type*"],
+  savCreer: ["Créer une demande SAV", "description*, dossierId, clientNom, clientTel, clientAdresse, urgence (bloquant | genant | cosmetique)"],
+  savModifier: ["Modifier un SAV", "id*, statut (a_traiter | planifie | fait | refuse), urgence, garantie (oui | non | vide), datePrevue, responsable, noteFin, description, facturation (a_facturer | facture | vide)"],
+  savLigne: ["Ajouter des heures ou du matériel à un SAV", "savId*, genre* (temps | materiel), heures, libelle, quantite, montant, date"],
+  localiserChantier: ["Mettre l'adresse d'un chantier", "id*, adresse*, mode: 'adresse'"],
+  enregistrerPointage: ["Remplir la journée d'un technicien (présence et lieux)", "email*, date* (pas dans le futur), statut* (present | absent), lieux [{ dossierId } ou { libre: 'atelier' }], motif, commentaire"],
+  demanderConge: ["Saisir une absence (valider: true pour l'accepter tout de suite)", "email*, motif* (voir Reglages.motifsAbsence), dateDebut*, dateFin, creneauDebut, creneauFin (journee | matin | apresmidi), commentaire, valider"],
+  deciderConge: ["Accepter ou refuser une demande d'absence", "id*, decision* (accepte | refuse), reponse"],
+  scannerAgenda: ["Lire l'agenda maintenant (crée les dossiers des nouveaux rendez-vous)", "(rien)"],
+  dossierDepuisAgenda: ["Créer un dossier à partir d'un rendez-vous trouvé dans l'agenda", "key* (clé donnée par chercherAgenda)"],
+  chercherAgenda: ["Chercher dans l'agenda (lecture)", "mots*, du, au"],
+  trajetsPdf: ["Faire le relevé des trajets en PDF (rangé dans Drive)", "du*, au*, email (vide = toute l'équipe)"],
+  envoyerMail: ["Envoyer un mail (en mode test, il part vers l'adresse de test)", "a* (adresses séparées par des virgules), objet*, texte*, dossierId"],
+  mailTest: ["Envoyer un mail d'essai d'un modèle de mail", "cle*"],
+  enregistrerMails: ["Modifier les mails automatiques (seuls les champs donnés changent)", "mails* [{ cle*, active (oui | non), destinataires, delaiJours, rythmeJours, jours, heure, objet, texte, copieTechniciens, sms, push (oui | non | seule) }]"],
+  reglages: ["Modifier les réglages (seuls les champs donnés changent ; voir la table Reglages)", "champs* = { cle: valeur }"],
+  utilisateur: ["Mettre à jour une personne de l'équipe (ajout, changement ou désactivation)", "email*, nom, role (admin | technicien), actif (oui | non), telephone, sms (oui | non), chantiers (oui : un administrateur qui va aussi sur les chantiers)"],
+  enregistrerAccesDocs: ["Dossiers de documents que chaque technicien peut ouvrir", "acces = { email: [types] }, defaut = [types]"],
+  deroger: ["Ouvrir l'appli à un technicien pour la journée, en dehors de ses horaires", "email*, ouvrir* (true | false)"]
+};
+
+/** Suppressions : jamais faites seules, l'administrateur clique pour valider */
+const IA_SUPPRESSIONS = {
+  supprimerDossier: ["Supprimer un dossier et tout ce qui lui est rattaché", "id*, motif*"],
+  fusionnerDossiers: ["Fusionner des dossiers (les autres sont supprimés)", "principal*, autres* [ids], nombre* (total)"],
+  supprimerCommande: ["Supprimer une commande", "id*"],
+  annulerReception: ["Annuler la réception d'une commande", "id*"],
+  supprimerDocument: ["Supprimer un document", "id*"],
+  savSupprimer: ["Supprimer une demande SAV", "id*"],
+  savLigneSupprimer: ["Supprimer une ligne d'heures ou de matériel d'un SAV", "id*"],
+  supprimerFacture: ["Supprimer une demande de facture", "id*"],
+  annulerFacture: ["Annuler une facture marquée faite", "id*"],
+  supprimerCommentaire: ["Supprimer un message", "id*"],
+  supprimerPointage: ["Supprimer une journée déclarée", "id*"],
+  annulerConge: ["Annuler une absence", "id*"],
+  rafSupprimer: ["Retirer un point du reste à faire", "id*"],
+  retirerTranche: ["Retirer une tranche", "id*"],
+  etapePrecedente: ["Revenir à l'étape précédente d'un dossier", "id*"]
+};
+
+/** Réglages que l'IA ne lit ni ne change (secrets) */
+const IA_REGLAGES_SECRETS = ['smsCle'];
 
 const ASSISTANT_OUTILS = [
+  { name: 'lire_donnees', description: "Lit n'importe quelle table de l'appli : Dossiers, Commandes, Factures, Commentaires (messages), Documents, Interventions (planning), Historique, Pointages (journées), Conges, Utilisateurs, Mails (modèles), Reglages, Sav, SavLignes, TravauxSupp, ResteAFaire, Journal (mails envoyés)… Filtres : id, dossierId, texte (mots), champ + valeur. Table « actions » : la liste de tout ce que tu peux faire avec faire_action et leurs champs.",
+    input_schema: { type: 'object', properties: {
+      table: { type: 'string' }, id: { type: 'string' }, dossierId: { type: 'string' }, texte: { type: 'string' },
+      champ: { type: 'string' }, valeur: { type: 'string' }, limite: { type: 'integer' } }, required: ['table'] } },
+  { name: 'faire_action', description: "Fait une action de l'appli au nom de l'administrateur, comme s'il cliquait (créer, modifier, changer d'étape, planifier, commandes, SAV, équipe, absences, réglages, mails…). Les suppressions sont seulement proposées : l'administrateur clique pour valider. Actions possibles : " + Object.keys(IA_ACTIONS).join(', ') + ". Suppressions (à valider) : " + Object.keys(IA_SUPPRESSIONS).join(', ') + ". Pour connaître les champs de chaque action : lire_donnees avec table « actions ».",
+    input_schema: { type: 'object', properties: {
+      action: { type: 'string', description: 'Nom de l\'action' },
+      donnees: { type: 'object', description: 'Champs de l\'action (voir table « actions »)' } }, required: ['action', 'donnees'] } },
   { name: 'situation', description: "Point de situation : nombre de dossiers par étape, devis à relancer, SAV à traiter, chantiers en cours avec leur avancement.",
     input_schema: { type: 'object', properties: {} } },
   { name: 'chercher_dossiers', description: "Cherche des dossiers (devis, commandes, chantiers) par mot (client, chantier, lieu, numéro de devis ou de commande) et/ou par étape. Renvoie au plus 25 dossiers avec leur identifiant.",
@@ -1677,26 +1757,26 @@ const ASSISTANT_OUTILS = [
     input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
   { name: 'lister_sav', description: "Liste des demandes SAV (avec heures passées).",
     input_schema: { type: 'object', properties: { statut: { type: 'string', enum: ['a_traiter', 'planifie', 'fait', 'refuse'] } } } },
-  { name: 'proposer_avancement', description: "PROPOSE de mettre à jour le pourcentage d'avancement d'un chantier. Rien n'est modifié tant que l'administrateur n'a pas validé.",
+  { name: 'proposer_avancement', description: "Sert à mettre à jour le pourcentage d'avancement d'un chantier. Fait tout de suite.",
     input_schema: { type: 'object', properties: { dossierId: { type: 'string' }, pct: { type: 'integer', minimum: 0, maximum: 100 } }, required: ['dossierId', 'pct'] } },
-  { name: 'proposer_etape', description: "PROPOSE de faire passer un dossier à l'étape : commande, materiel, planifie, en_cours ou facture. Validation par l'administrateur obligatoire.",
+  { name: 'proposer_etape', description: "Change l'étape (le statut) d'un dossier : " + Object.keys(ETAPES).map(function (k) { return k + ' = ' + ETAPES[k]; }).join(', ') + ". Fait tout de suite. Pour une validation de devis avec numéro de commande, préférer faire_action reponseClient.",
     input_schema: { type: 'object', properties: { dossierId: { type: 'string' }, etape: { type: 'string', enum: ASSISTANT_ETAPES_OK }, note: { type: 'string' } }, required: ['dossierId', 'etape'] } },
-  { name: 'proposer_note', description: "PROPOSE d'enregistrer un texte (compte rendu de chantier ou de rendez-vous) dans les messages du dossier. Validation obligatoire.",
+  { name: 'proposer_note', description: "Sert à enregistrer un texte (compte rendu de chantier ou de rendez-vous) dans les messages du dossier. Fait tout de suite.",
     input_schema: { type: 'object', properties: { dossierId: { type: 'string' }, texte: { type: 'string' } }, required: ['dossierId', 'texte'] } },
-  { name: 'proposer_sav_modif', description: "PROPOSE de modifier une demande SAV existante (statut, urgence, garantie, date d'intervention, note, description). Utiliser l'identifiant donné par lister_sav. Validation obligatoire.",
+  { name: 'proposer_sav_modif', description: "Sert à modifier une demande SAV existante (statut, urgence, garantie, date d'intervention, note, description). Utiliser l'identifiant donné par lister_sav. Fait tout de suite.",
     input_schema: { type: 'object', properties: { savId: { type: 'string' }, statut: { type: 'string', enum: ['a_traiter', 'planifie', 'fait', 'refuse'] },
       urgence: { type: 'string', enum: ['bloquant', 'genant', 'cosmetique'] }, garantie: { type: 'string', enum: ['oui', 'non', ''], description: "oui = sous garantie, non = facturable, vide = à voir" },
       datePrevue: { type: 'string', description: 'AAAA-MM-JJ' }, noteFin: { type: 'string' }, description: { type: 'string' },
       facturation: { type: 'string', enum: ['a_facturer', 'facture', ''], description: 'a_facturer = à facturer, facture = facturé, vide = rien à facturer' },
       responsable: { type: 'string', description: 'Nom ou adresse mail du responsable (une personne de l\'équipe)' }, dossierId: { type: 'string', description: 'Rattacher au dossier' },
       clientNom: { type: 'string' }, clientTel: { type: 'string' }, clientAdresse: { type: 'string' } }, required: ['savId'] } },
-  { name: 'proposer_sav_suppression', description: "PROPOSE de supprimer définitivement une demande SAV (avec ses heures, son matériel et ses photos). Validation obligatoire.",
+  { name: 'proposer_sav_suppression', description: "PROPOSE de supprimer définitivement une demande SAV (avec ses heures, son matériel et ses photos). L'administrateur doit cliquer pour valider.",
     input_schema: { type: 'object', properties: { savId: { type: 'string' } }, required: ['savId'] } },
-  { name: 'proposer_sav_heures', description: "PROPOSE d'ajouter des heures passées sur une demande SAV (de 0,25 à 24 h). Validation obligatoire.",
+  { name: 'proposer_sav_heures', description: "Sert à ajouter des heures passées sur une demande SAV (de 0,25 à 24 h). Fait tout de suite.",
     input_schema: { type: 'object', properties: { savId: { type: 'string' }, heures: { type: 'number' }, libelle: { type: 'string' }, date: { type: 'string', description: 'AAAA-MM-JJ, sinon aujourd\'hui' } }, required: ['savId', 'heures'] } },
-  { name: 'proposer_sav_materiel', description: "PROPOSE d'ajouter du matériel utilisé sur une demande SAV. Validation obligatoire.",
+  { name: 'proposer_sav_materiel', description: "Sert à ajouter du matériel utilisé sur une demande SAV. Fait tout de suite.",
     input_schema: { type: 'object', properties: { savId: { type: 'string' }, libelle: { type: 'string' }, quantite: { type: 'string' }, montant: { type: 'number', description: 'En euros, facultatif' } }, required: ['savId', 'libelle'] } },
-  { name: 'proposer_dossier', description: "PROPOSE de créer un nouveau dossier (client et chantier). Avant, vérifier avec chercher_dossiers qu'il n'existe pas déjà. Par défaut il arrive dans « Devis à faire ». Avec un numéro de devis, il arrive dans « Devis envoyé » (relances automatiques). Avec devisValide = true, il devient directement un chantier au stade « Devis validé » (mail « nouvelle commande » au bureau). Validation obligatoire.",
+  { name: 'proposer_dossier', description: "Sert à créer un nouveau dossier (client et chantier). Avant, vérifier avec chercher_dossiers qu'il n'existe pas déjà. Par défaut il arrive dans « Devis à faire ». Avec un numéro de devis, il arrive dans « Devis envoyé » (relances automatiques). Avec devisValide = true, il devient directement un chantier au stade « Devis validé » (mail « nouvelle commande » au bureau). Fait tout de suite.",
     input_schema: { type: 'object', properties: {
       clientNom: { type: 'string', description: 'Nom du client' },
       chantier: { type: 'string', description: 'Nom du chantier (ex. : Dupont Tosse), facultatif' },
@@ -1707,7 +1787,7 @@ const ASSISTANT_OUTILS = [
       devisValide: { type: 'boolean', description: 'true si le client a déjà accepté : le dossier devient un chantier' },
       numCommande: { type: 'string', description: 'Numéro de commande, si devisValide' },
       heuresPrevues: { type: 'number', description: 'Temps prévu pour le chantier, en heures, si devisValide' } }, required: ['clientNom'] } },
-  { name: 'proposer_sav', description: "PROPOSE de créer une demande SAV. Indiquer le dossier si on le connaît, sinon le nom du client. Validation obligatoire.",
+  { name: 'proposer_sav', description: "Sert à créer une demande SAV. Indiquer le dossier si on le connaît, sinon le nom du client. Fait tout de suite.",
     input_schema: { type: 'object', properties: {
       dossierId: { type: 'string' }, clientNom: { type: 'string' }, description: { type: 'string' },
       urgence: { type: 'string', enum: ['bloquant', 'genant', 'cosmetique'] } }, required: ['description'] } }
@@ -1720,9 +1800,11 @@ function assistantSysteme_() {
     "Règles :\n" +
     "- Réponds en français simple, court, sans jargon ni mise en forme lourde (pas de tableaux, pas de titres) : ta réponse peut être lue à voix haute.\n" +
     "- Appuie-toi uniquement sur les outils pour les faits (clients, dates, montants, avancements). N'invente rien ; si tu ne sais pas, dis-le.\n" +
-    "- Pour modifier quelque chose, utilise un outil proposer_* : l'administrateur validera. Ne dis jamais que c'est fait avant sa validation.\n" +
+    "- Tu as accès à toutes les données (lire_donnees) et tu peux tout faire dans l'appli (faire_action et les outils proposer_*) : les changements se font tout de suite, dis clairement ce que tu as fait. Seules les suppressions attendent le clic de l'administrateur.\n" +
+    "- Avant d'agir, vérifie que tu as le bon dossier (ou la bonne personne). Si c'est ambigu, ou si la demande est importante et floue, demande d'abord.\n" +
+    "- Pour un champ ou une action que tu ne connais pas, lis la table « actions » avec lire_donnees.\n" +
     "- Si plusieurs dossiers peuvent correspondre à ce qui est dit, demande lequel avant de proposer une modification.\n" +
-    "- Mails et courriers : rédige le texte complet (objet puis corps), vouvoiement, ton aimable et direct, signé « " + (r.entreprise || 'L\'équipe') + " ». Tu n'envoies rien toi-même.\n" +
+    "- Mails et courriers : rédige le texte complet (objet puis corps), vouvoiement, ton aimable et direct, signé « " + (r.entreprise || 'L\'équipe') + " ». Tu peux l'envoyer avec faire_action envoyerMail, seulement si l'administrateur le demande ; sinon, montre-le d'abord.\n" +
     "- Compte rendu : factuel, daté, avec ce qui a été fait, ce qui reste, les points à surveiller.\n" +
     "- Urgence d'un SAV : bloquant = « Urgent », genant = « Gênant », cosmetique = « Détail » (utilise ces mots avec l'administrateur).\n" +
     "- Les étapes d'un dossier, dans l'ordre : " + Object.keys(ETAPES).map(function (k) { return k + ' = ' + ETAPES[k]; }).join(' ; ') + '.';
@@ -1789,7 +1871,7 @@ function assistantProposition_(nom, a) {
   if (nom === 'proposer_etape') {
     const n = nomDossier(a.dossierId); if (!n) return { erreur: 'Dossier introuvable.' };
     if (ASSISTANT_ETAPES_OK.indexOf(a.etape) < 0) return { erreur: 'Étape non autorisée.' };
-    return { type: 'etape', args: { dossierId: String(a.dossierId), etape: a.etape, note: String(a.note || '').slice(0, 200) }, resume: 'Passer ' + n + ' à l\'étape « ' + ETAPES[a.etape] + ' ».' };
+    return { type: 'etape', args: { dossierId: String(a.dossierId), etape: a.etape, note: String(a.note || '').slice(0, 200) }, resume: n + ' passé à l\'étape « ' + ETAPES[a.etape] + ' ».' };
   }
   if (nom === 'proposer_note') {
     const n = nomDossier(a.dossierId); if (!n) return { erreur: 'Dossier introuvable.' };
@@ -1892,6 +1974,8 @@ function schemaGemini_(sc) {
     else o[k] = sc[k];
   });
   if (o.enum && !o.enum.length) delete o.enum;
+  // Gemini refuse un objet sans propriétés décrites : on le passe en texte JSON
+  if (o.type === 'object' && (!o.properties || !Object.keys(o.properties).length)) return { type: 'string', description: (o.description ? o.description + ' ' : '') + '(objet JSON écrit en texte)' };
   return o;
 }
 
@@ -1911,16 +1995,25 @@ function iaAppel_(url, options) {
   return { code: rep.getResponseCode(), texte: rep.getContentText(), out: out };
 }
 
-/** Exécute un outil demandé par l'IA (lecture, ou proposition à valider) */
-function iaOutil_(nom, args, propositions) {
+/** Exécute un outil demandé par l'IA : lecture, action faite tout de suite, ou suppression proposée (clic de l'administrateur) */
+function iaOutil_(nom, args, propositions, user, faits) {
   try {
-    if (String(nom).indexOf('proposer_') === 0) {
-      const p = assistantProposition_(nom, args || {});
-      if (p.erreur) return { erreur: p.erreur };
+    if (nom === 'lire_donnees') return iaLire_(args || {});
+    let p;
+    if (nom === 'faire_action') p = iaPreparer_(args || {});
+    else if (String(nom).indexOf('proposer_') === 0) {
+      p = assistantProposition_(nom, args || {});
+      if (!p.erreur && p.type === 'sav_suppr') p.suppression = true;
+    } else return assistantExecuter_(nom, args || {});
+    if (p.erreur) return { erreur: p.erreur };
+    if (p.suppression) {
       p.id = 'P' + (propositions.length + 1); propositions.push(p);
-      return { ok: true, note: "Proposition enregistrée : l'administrateur doit la valider. Ne dis pas que c'est fait." };
+      return { ok: true, note: "Suppression proposée : l'administrateur doit cliquer sur Valider. Ne dis pas que c'est fait." };
     }
-    return assistantExecuter_(nom, args || {});
+    const r = assistantAppliquer_(p, user);
+    log_((p.args && (p.args.dossierId || (p.args.donnees && (p.args.donnees.dossierId || p.args.donnees.id)))) || (r && r.dossierId) || '', user, 'Assistant IA', String(p.resume).slice(0, 120));
+    faits.push(p.resume);
+    return { ok: true, fait: p.resume, resultat: r };
   } catch (e) { return { erreur: String(e.message || e) }; }
 }
 
@@ -1944,7 +2037,7 @@ function assistant_(d, user) {
   props.setProperty('ASSISTANT_JOUR', auj + '|' + (n + 1));
 
   const systeme = assistantSysteme_();
-  const propositions = [];
+  const propositions = [], faits = [];
   let texte = '';
 
   if (ia.fournisseur === 'claude') {
@@ -1961,7 +2054,7 @@ function assistant_(d, user) {
       if (r.out.stop_reason !== 'tool_use' || !appels.length) break;
       msgs.push({ role: 'assistant', content: blocs });
       msgs.push({ role: 'user', content: appels.map(function (b) {
-        return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(iaOutil_(b.name, b.input, propositions)).slice(0, 12000) };
+        return { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(iaOutil_(b.name, b.input, propositions, user, faits)).slice(0, 12000) };
       }) });
     }
   } else if (ia.fournisseur === 'openai') {
@@ -1981,7 +2074,7 @@ function assistant_(d, user) {
       appels.forEach(function (c) {
         let args = {};
         try { args = JSON.parse((c['function'] || {}).arguments || '{}'); } catch (e) { args = {}; }
-        msgs.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(iaOutil_((c['function'] || {}).name, args, propositions)).slice(0, 12000) });
+        msgs.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(iaOutil_((c['function'] || {}).name, args, propositions, user, faits)).slice(0, 12000) });
       });
     }
   } else {
@@ -2005,13 +2098,13 @@ function assistant_(d, user) {
       if (!appels.length) break;
       contenus.push({ role: 'model', parts: parts });
       contenus.push({ role: 'user', parts: appels.map(function (x) {
-        const res = iaOutil_(x.functionCall.name, x.functionCall.args || {}, propositions);
+        const res = iaOutil_(x.functionCall.name, x.functionCall.args || {}, propositions, user, faits);
         const brut = JSON.stringify(res);
         return { functionResponse: { name: x.functionCall.name, response: { resultat: brut.length > 12000 ? { texte: brut.slice(0, 12000) } : res } } };
       }) });
     }
   }
-  return { texte: texte || (propositions.length ? 'Voici ce que je propose :' : 'Je n\'ai pas de réponse.'), propositions: propositions };
+  return { texte: texte || (propositions.length ? 'Voici ce que je propose :' : (faits.length ? 'C\'est fait.' : 'Je n\'ai pas de réponse.')), propositions: propositions, faits: faits };
 }
 
 /** Enregistre (ou retire) l'IA et sa clé depuis l'appli : la clé n'est jamais renvoyée aux écrans */
@@ -2122,15 +2215,119 @@ function mcpAppel_(req) {
   const outil = String(req.outil || ''), a = req.args || {};
   const lectures = ['situation', 'chercher_dossiers', 'lire_dossier', 'lister_sav'];
   if (lectures.indexOf(outil) >= 0) return assistantExecuter_(outil, a);
+  if (outil === 'lire_donnees') return iaLire_(a);
+  if (outil === 'faire_action') {
+    const pa = iaPreparer_(a);
+    if (pa.erreur) return { erreur: pa.erreur };
+    if (pa.suppression) return { erreur: "Les suppressions se font dans l'appli (l'administrateur valide d'un clic, par exemple avec l'assistant de l'appli)." };
+    const res = assistantAppliquer_(pa, user);
+    log_((a.donnees && (a.donnees.dossierId || a.donnees.id)) || (res && res.dossierId) || '', user, 'Branchement IA', String(pa.resume).slice(0, 120));
+    return { ok: true, fait: pa.resume, resultat: res };
+  }
   const ecritures = { creer_dossier: 'proposer_dossier', noter_avancement: 'proposer_avancement', changer_etape: 'proposer_etape', ajouter_note: 'proposer_note', creer_sav: 'proposer_sav', modifier_sav: 'proposer_sav_modif', supprimer_sav: 'proposer_sav_suppression', ajouter_heures_sav: 'proposer_sav_heures', ajouter_materiel_sav: 'proposer_sav_materiel' };
   if (!ecritures[outil]) throw erreur_('Outil inconnu.');
   const p = assistantProposition_(ecritures[outil], a);
   if (p.erreur) return { erreur: p.erreur };
   assistantAppliquer_(p, user);
-  log_(p.args.dossierId || '', user, 'Connecteur Claude', outil + (p.args.savId ? ' (SAV ' + p.args.savId + ')' : ''));
+  log_(p.args.dossierId || '', user, 'Branchement IA', outil + (p.args.savId ? ' (SAV ' + p.args.savId + ')' : ''));
   const r = { ok: true, fait: p.resume.replace(/^Créer /, 'Créé : ') };
   if (p.apercu && /Attention/.test(p.apercu)) r.remarque = p.apercu.split('\n').filter(function (l) { return /Attention/.test(l); })[0];
   return r;
+}
+
+
+/* ==================================================================
+ * L'IA A ACCÈS À TOUT : lecture de toutes les données, actions de l'appli
+ * (les suppressions restent soumises au clic de l'administrateur ; jamais les clés ni les branchements)
+ * ================================================================== */
+
+/** Mode d'emploi des actions, pour l'IA */
+function iaCatalogue_() {
+  const l = function (o) { return Object.keys(o).map(function (k) { return k + ' : ' + o[k][0] + '. Champs : ' + o[k][1]; }); };
+  return { actions: l(IA_ACTIONS), suppressions_a_valider: l(IA_SUPPRESSIONS), note: '* = obligatoire. Les identifiants se trouvent avec lire_donnees ou chercher_dossiers.' };
+}
+
+/** Lecture de n'importe quelle table de l'appli */
+function iaLire_(a) {
+  const table = String(a.table || '');
+  if (table === 'actions') return iaCatalogue_();
+  if (!SCHEMA[table]) return { erreur: 'Table inconnue. Tables : ' + Object.keys(SCHEMA).join(', ') + ', actions.' };
+  let lignes = all_(table);
+  if (table === 'Reglages') lignes = lignes.filter(function (r) { return IA_REGLAGES_SECRETS.indexOf(r.cle) < 0; });
+  if (table === 'Dossiers') lignes = lignes.filter(function (x) { return x.demo !== 'oui'; });
+  if (a.id) lignes = lignes.filter(function (x) { return String(x.id) === String(a.id) || String(x.cle) === String(a.id) || String(x.email) === String(a.id); });
+  if (a.dossierId) lignes = lignes.filter(function (x) { return String(x.dossierId || x.id) === String(a.dossierId); });
+  if (a.texte) {
+    const mots = normaliser_(a.texte).split(/\s+/).filter(Boolean);
+    lignes = lignes.filter(function (x) { const t = normaliser_(Object.keys(x).map(function (k) { return x[k]; }).join(' ')); return mots.every(function (m) { return t.indexOf(m) >= 0; }); });
+  }
+  if (a.champ && a.valeur !== undefined) lignes = lignes.filter(function (x) { return String(x[a.champ]) === String(a.valeur); });
+  const total = lignes.length;
+  const limite = Math.max(1, Math.min(200, Number(a.limite) || 50));
+  // Les plus récents d'abord quand la table a une date
+  const cleDate = ['date', 'majLe', 'creeLe', 'dateDemande'].filter(function (k) { return SCHEMA[table].indexOf(k) >= 0; })[0];
+  if (cleDate) lignes = lignes.slice().sort(function (x, y) { return String(y[cleDate]).localeCompare(String(x[cleDate])); });
+  // On allège : pas de colonnes vides, textes longs coupés
+  const sortie = lignes.slice(0, limite).map(function (x) {
+    const o = {};
+    Object.keys(x).forEach(function (k) { const v = x[k]; if (v !== '' && v !== null && v !== undefined) o[k] = typeof v === 'string' && v.length > 1500 ? v.slice(0, 1500) + '…' : v; });
+    return o;
+  });
+  return { table: table, total: total, montres: sortie.length, colonnes: SCHEMA[table], lignes: sortie };
+}
+
+/** Prépare une action demandée par l'IA (vérifie qu'elle est permise) */
+function iaPreparer_(a) {
+  const action = String(a.action || '');
+  let donnees = a.donnees;
+  if (typeof donnees === 'string') { try { donnees = JSON.parse(donnees); } catch (e) { return { erreur: 'Les données doivent être un objet JSON valide.' }; } }
+  if (!donnees || typeof donnees !== 'object') donnees = {};
+  const sup = IA_SUPPRESSIONS[action];
+  const info = IA_ACTIONS[action] || sup;
+  if (!info) return { erreur: "Action non permise : " + action + ". Liste : lire_donnees avec table « actions »." };
+  if (action === 'reglages' && Object.keys(donnees.champs || {}).some(function (k) { return IA_REGLAGES_SECRETS.indexOf(k) >= 0; })) return { erreur: 'Ce réglage est réservé à l\'administrateur.' };
+  // Résumé lisible : « Changer l'étape – Carou Ossages → Chantier en cours »
+  const idDos = donnees.dossierId || (/^D/.test(String(donnees.id || '')) ? donnees.id : '');
+  const dos = idDos ? trouver_('Dossiers', 'id', String(idDos)) : null;
+  const cible = action === 'envoyerMail' ? donnees.a : dos ? (dos.chantier || dos.client) : (donnees.email || donnees.id || donnees.savId || '');
+  const libelle = info[0].split(/ \(|:|,| –/)[0].trim();
+  return { type: 'action', suppression: !!sup, args: { action: action, donnees: donnees },
+    resume: libelle + (cible ? ' – ' + cible : '') + (action === 'etape' && ETAPES[donnees.etape] ? ' → ' + ETAPES[donnees.etape] : '') +
+      (action === 'reponseClient' && donnees.type ? ' → ' + ({ valide: 'devis validé', refuse: 'devis refusé', report: 'relance reportée' }[donnees.type] || donnees.type) : '') +
+      (donnees.motif ? ' (motif : ' + donnees.motif + ')' : '') + '.',
+    apercu: JSON.stringify(donnees).slice(0, 400) };
+}
+
+/** Exécute une action de l'appli au nom de l'administrateur */
+function iaExecuterAction_(action, d, user) {
+  if (action === 'etape') { changerEtape_(d.id, d.etape, user, 'Assistant IA' + (d.note ? ' : ' + d.note : '')); return { ok: true }; }
+  if (action === 'reglages') {
+    const champs = Object.assign({}, d.champs || {});
+    IA_REGLAGES_SECRETS.forEach(function (k) { delete champs[k]; });
+    enregistrerReglages_(champs); return { ok: true };
+  }
+  if (action === 'utilisateur') {
+    const email = String(d.email || '').toLowerCase().trim();
+    if (!/@/.test(email)) throw erreur_('Adresse mail invalide.');
+    const liste = all_('Utilisateurs').map(function (u) { return Object.assign({}, u); });
+    let u = liste.filter(function (x) { return String(x.email).toLowerCase() === email; })[0];
+    if (!u) { u = { email: email, role: 'technicien', actif: 'oui' }; liste.push(u); }
+    ['nom', 'role', 'actif', 'telephone', 'sms', 'chantiers'].forEach(function (k) { if (d[k] !== undefined) u[k] = String(d[k]); });
+    enregistrerUtilisateurs_(liste); return { ok: true };
+  }
+  if (action === 'envoyerMail') {
+    const a = String(d.a || '').trim();
+    if (!a || !/@/.test(a)) throw erreur_('Indiquez l\'adresse du destinataire.');
+    if (!String(d.objet || '').trim() || !String(d.texte || '').trim()) throw erreur_('Il faut un objet et un texte.');
+    const dos = d.dossierId ? trouver_('Dossiers', 'id', String(d.dossierId)) : null;
+    const vars = dos ? varsDossier_(dos) : { lien: CONFIG.APP_URL, _id: '' };
+    envoyer_({ cle: 'ia_mail', active: 'oui', destinataires: a, copieTechniciens: 'non', sms: 'non', push: 'non',
+      objet: String(d.objet), texte: String(d.texte) }, vars);
+    if (dos) log_(dos.id, user, 'Mail envoyé', String(d.objet).slice(0, 80));
+    return { ok: true, envoyeA: destinataires_({ destinataires: a }, vars) };
+  }
+  if (action === 'chercherAgenda') return chercherAgenda_(d);
+  return router_(action, d, user) || { ok: true };
 }
 
 /** Exécute une proposition validée d'un clic (mêmes fonctions que le reste de l'appli) */
@@ -2147,6 +2344,7 @@ function assistantAppliquer_(d, user) {
   if (d.type === 'sav_suppr') { savSupprimer_({ id: a.savId }, user); return { ok: true }; }
   if (d.type === 'sav_heures') { savLigne_({ savId: a.savId, genre: 'temps', heures: a.heures, libelle: a.libelle, date: a.date }, user); return { ok: true }; }
   if (d.type === 'sav_materiel') { savLigne_({ savId: a.savId, genre: 'materiel', libelle: a.libelle, quantite: a.quantite, montant: a.montant }, user); return { ok: true }; }
+  if (d.type === 'action') { const r = iaExecuterAction_(a.action, a.donnees || {}, user); return r && typeof r === 'object' && !Array.isArray(r) && !r.dossiers ? r : { ok: true }; }
   if (d.type === 'dossier') {
     const id = creerDossier_({ client: a.clientNom, lieu: a.lieu, notes: a.notes, dateRdv: a.dateRdv, numDevis: a.numDevis }, user);
     if (a.chantier) majDossier_(id, { chantier: a.chantier });

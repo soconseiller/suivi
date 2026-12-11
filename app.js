@@ -80,7 +80,7 @@
   };
   const prenom = (email) => String(nomUser(email) || '').split(' ')[0];
   // À changer en même temps que VERSION_PROGRAMME dans Code.gs
-  const VERSION_ECRANS = '2026-12-11 n°27';
+  const VERSION_ECRANS = '2026-12-11 n°28';
   const moi = () => S.data.user.email;
   /** Commande réellement passée (pas une simple demande de matériel d'un technicien) */
   const passee = (c) => c.statut !== 'demandee';
@@ -2749,12 +2749,13 @@
         ? '<div class="actions" style="margin-top:8px"><button class="btn small green" data-act="assistantValider" data-m="' + i + '" data-p="' + j + '">Valider</button>' +
           '<button class="btn small ghost" data-act="assistantRefuser" data-m="' + i + '" data-p="' + j + '">Refuser</button></div>'
         : '<p class="muted small" style="margin:6px 0 0">' + (p.etat === 'ok' ? '✔ Fait' : '✖ Refusé') + '</p>') + '</div>').join('');
-    return '<div class="chat-msg ' + m.role + '"><div class="chat-bulle">' + esc(m.content) + '</div>' + props + (copie ? '<div class="chat-outils">' + copie + '</div>' : '') + '</div>';
+    const faits = (m.faits || []).length ? '<ul class="chat-faits">' + m.faits.map((f) => '<li>✔ ' + esc(f) + '</li>').join('') + '</ul>' : '';
+    return '<div class="chat-msg ' + m.role + '"><div class="chat-bulle">' + esc(m.content) + '</div>' + faits + props + (copie ? '<div class="chat-outils">' + copie + '</div>' : '') + '</div>';
   }
 
   function fenetreChat() {
     const st = assistantEtat();
-    if (!st.msgs.length) return '<p class="muted" style="margin:0 0 10px">Parlez ou écrivez. Je peux faire le point, chercher un dossier, rédiger un mail ou un compte rendu, noter un avancement ou créer un SAV (vous validez toujours avant).</p>' +
+    if (!st.msgs.length) return '<p class="muted" style="margin:0 0 10px">Parlez ou écrivez. J\'ai accès à toute l\'appli : je peux faire le point, chercher, créer ou modifier un dossier, changer une étape, planifier, gérer les commandes, les SAV, l\'équipe et les absences, envoyer un mail… Je fais directement ; seules les suppressions attendent votre clic.</p>' +
       '<div class="chat-idees">' + SUGGESTIONS.map((s) => '<button type="button" class="btn small" data-act="assistantIdee" data-t="' + esc(s) + '">' + esc(s) + '</button>').join('') + '</div>';
     return st.msgs.map(lignesMessage).join('') + (st.attente ? '<div class="chat-msg assistant"><div class="chat-bulle muted">Je regarde…</div></div>' : '');
   }
@@ -2784,7 +2785,7 @@
         '<div class="actions" style="margin:12px 0"><button class="btn primary" data-act="assistantCle">Choisir l\'IA et coller la clé</button></div>' +
         '<p class="muted small">Ce que vous écrivez à l\'assistant, et les informations des dossiers qu\'il consulte (clients, adresses, avancement), sont envoyés à l\'IA choisie pour obtenir la réponse. La clé est gardée dans le programme Google : elle n\'est jamais affichée ni renvoyée dans les écrans.</p></div>' + blocConnecteur();
     }
-    return '<div class="page-head"><div><h1>Assistant IA</h1><p>Avec ' + esc(nomIa()) + '. Il lit vos dossiers, rédige et propose : rien ne change sans votre clic.</p></div>' +
+    return '<div class="page-head"><div><h1>Assistant IA</h1><p>Avec ' + esc(nomIa()) + '. Il a accès à toute l\'appli et fait ce que vous lui demandez. Les suppressions attendent votre clic.</p></div>' +
       '<div class="actions"><label class="check"><input type="checkbox" id="chat-voix"' + (st.voix ? ' checked' : '') + '> Lire les réponses à voix haute</label>' +
       (st.msgs.length ? '<button class="btn small ghost" data-act="assistantNouveau">Nouvelle discussion</button>' : '') +
       '<button class="btn small ghost" data-act="assistantCle">Changer d\'IA ou de clé</button></div></div>' +
@@ -2840,11 +2841,13 @@
     try {
       const historique = st.msgs.map((m) => ({
         role: m.role,
-        content: m.content + (m.props && m.props.length ? '\n[Propositions : ' + m.props.map((p) => p.resume + ' — ' + (p.etat === 'ok' ? 'VALIDÉE ET FAITE' : p.etat === 'non' ? 'refusée' : 'en attente de validation')).join(' ; ') + ']' : '')
+        content: m.content + (m.faits && m.faits.length ? '\n[Déjà fait : ' + m.faits.join(' ; ') + ']' : '') + (m.props && m.props.length ? '\n[Propositions : ' + m.props.map((p) => p.resume + ' — ' + (p.etat === 'ok' ? 'VALIDÉE ET FAITE' : p.etat === 'non' ? 'refusée' : 'en attente de validation')).join(' ; ') + ']' : '')
       }));
       const r = await api('assistant', { messages: historique });
-      st.msgs.push({ role: 'assistant', content: r.texte, props: (r.propositions || []).map((p) => Object.assign(p, { etat: 'attente' })) });
+      st.msgs.push({ role: 'assistant', content: r.texte, faits: r.faits || [], props: (r.propositions || []).map((p) => Object.assign(p, { etat: 'attente' })) });
       dire(r.texte);
+      // L'assistant a changé des choses : on recharge les données de l'appli
+      if ((r.faits || []).length) { try { S.data = await api('boot'); dessinerMenu('#/assistant'); } catch (e) { /* on garde l'affichage */ } }
     } catch (e) {
       st.msgs.push({ role: 'assistant', content: 'Je n\'ai pas pu répondre : ' + e.message });
     } finally {

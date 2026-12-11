@@ -1,5 +1,10 @@
 # Elec Habitat – ce qui change par rapport à Kalisud
 
+## Version n°28 (11 décembre 2026) : l'IA a accès à tout
+- L'assistant IA (et Claude, ChatGPT ou Gemini branchés sur l'appli) lit toutes les données (dossiers, commandes, factures, messages, documents, planning, journées, absences, équipe, réglages, modèles de mails, SAV…) et fait toutes les actions de l'appli : créer et modifier des dossiers, changer d'étape, réponse du client, planifier, commandes et matériel, SAV, reste à faire, factures, journées et absences de l'équipe, utilisateurs, réglages, mails automatiques, envoi d'un mail.
+- Les changements se font tout de suite ; l'assistant affiche ce qu'il a fait (✔). Seules les suppressions attendent le clic « Valider » de l'administrateur (et ne se font pas depuis Claude, ChatGPT ou Gemini).
+- Jamais : les clés (IA, Kraaft, Firebase, SMS) ni les liens de branchement.
+
 ## Version n°26 (10 décembre 2026) : reprises de CSD et de Kalisud
 - **SAV** (menu « SAV ») : signalement à la voix ou au clavier, photos et messages vocaux, urgence (Urgent, Gênant, Détail), heures et matériel, « à facturer » / « facturé », suppression. Un lien par chantier permet au client de signaler lui-même un problème (page « Signaler un problème »). Les administrateurs sont prévenus tout de suite.
 - **Assistant IA** (menu « Assistant ») pour les administrateurs : Claude, ChatGPT ou Gemini au choix, à l'écrit ou à la voix. Il lit les dossiers, rédige, et propose des changements que l'on valide d'un clic.
